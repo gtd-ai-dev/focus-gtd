@@ -22,7 +22,7 @@ export function McpModal({
   const [rawToken, setRawToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeClient, setActiveClient] = useState<
-    "chatgpt" | "claude" | "gemini" | "copilot"
+    "chatgpt" | "claude-code" | "claude" | "gemini" | "copilot" | "universal"
   >("chatgpt");
 
   if (!open) return null;
@@ -68,6 +68,24 @@ export function McpModal({
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   }
+
+  const claudeCodeSnippet = `claude mcp add --transport http focusgtd ${mcpUrl} --header "Authorization: Bearer ${displayToken}"`;
+
+  const universalSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        focusgtd: {
+          type: "http",
+          url: mcpUrl,
+          headers: {
+            Authorization: `Bearer ${displayToken}`,
+          },
+        },
+      },
+    },
+    null,
+    2
+  );
 
   const claudeSnippet = JSON.stringify(
     {
@@ -256,13 +274,15 @@ export function McpModal({
             <h3 className="text-sm font-semibold text-slate-800 mb-2">
               2. Configurar no seu Cliente de IA
             </h3>
-            <div className="flex gap-1.5 mb-3">
+            <div className="flex flex-wrap gap-1.5 mb-3">
               {(
                 [
                   { id: "chatgpt", label: "ChatGPT" },
+                  { id: "claude-code", label: "Claude Code" },
                   { id: "claude", label: "Claude Desktop" },
                   { id: "gemini", label: "Gemini / Antigravity" },
                   { id: "copilot", label: "Copilot Web" },
+                  { id: "universal", label: "Cursor / DeepSeek / JSON" },
                 ] as const
               ).map((tab) => (
                 <button
@@ -284,11 +304,15 @@ export function McpModal({
               <pre className="p-4 rounded-xl bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto whitespace-pre-wrap">
                 {activeClient === "chatgpt"
                   ? chatgptInstructions
+                  : activeClient === "claude-code"
+                  ? claudeCodeSnippet
                   : activeClient === "claude"
                   ? claudeSnippet
                   : activeClient === "gemini"
                   ? geminiSnippet
-                  : copilotInstructions}
+                  : activeClient === "copilot"
+                  ? copilotInstructions
+                  : universalSnippet}
               </pre>
               <button
                 type="button"
@@ -297,11 +321,15 @@ export function McpModal({
                     "snippet",
                     activeClient === "chatgpt"
                       ? chatgptInstructions
+                      : activeClient === "claude-code"
+                      ? claudeCodeSnippet
                       : activeClient === "claude"
                       ? claudeSnippet
                       : activeClient === "gemini"
                       ? geminiSnippet
-                      : copilotInstructions
+                      : activeClient === "copilot"
+                      ? copilotInstructions
+                      : universalSnippet
                   )
                 }
                 className="absolute top-2.5 right-2.5 px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md flex items-center gap-1"
