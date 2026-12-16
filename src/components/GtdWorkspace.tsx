@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -43,6 +43,8 @@ import {
   ChevronRight,
   Repeat,
   RefreshCw,
+  GripVertical,
+  Undo2,
 } from "lucide-react";
 
 interface GtdWorkspaceProps {
@@ -56,6 +58,20 @@ interface GtdWorkspaceProps {
 }
 
 type SmartView = "my_day" | "important" | null;
+
+interface ToastState {
+  message: string;
+  undo?: () => Promise<void>;
+}
+
+const LIST_TOOLTIPS: Record<string, string> = {
+  inbox: "Caixa de entrada: capture tudo aqui e depois esclareça ou arraste",
+  "next-actions": "Próximas Ações: tarefas físicas e visíveis prontas para fazer",
+  projects: "Projetos: demandas com 2+ ações (arraste itens para cá para virar Projeto)",
+  "waiting-for": "Aguardando Resposta: itens delegados ou dependendo de alguém",
+  someday: "Algum Dia / Talvez: ideias para o futuro sem compromisso agora",
+  archive: "Concluídas / Arquivo: histórico de itens finalizados",
+};
 
 const STATUS_META: Record<
   ItemStatus,
@@ -131,7 +147,10 @@ export function GtdWorkspace({
   const [refreshing, setRefreshing] = useState(false);
   const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
 
   // Quick capture & steps
   const [quickTitle, setQuickTitle] = useState("");
@@ -262,14 +281,14 @@ export function GtdWorkspace({
   }
 
   async function toggleDone(item: GtdItem) {
+    const prevStatus = item.status;
     const nextStatus: ItemStatus = item.status === "done" ? "pending" : "done";
-    setItems((prev) =>
-      prev.map((i) => (i.id === item.id ? { ...i, status: nextStatus } : i))
-    );
-    await supabase
-      .from("gtd_items")
-      .update({ status: nextStatus })
-      .eq("id", item.id);
+    await updateItem(item.id, { status: nextStatus });
+    if (nextStatus === "done") {
+      showToast(`"${item.title}" concluído`, async () => {
+        await updateItem(item.id, { status: prevStatus });
+      });
+    }
   }
 
   async function toggleImportant(item: GtdItem) {
@@ -337,17 +356,69 @@ export function GtdWorkspace({
   }
 
   async function deleteItem(itemId: string) {
+    const snapshot = items.find((i) => i.id === itemId);
     setItems((prev) => prev.filter((i) => i.id !== itemId));
     if (selectedItemId === itemId) setSelectedItemId(null);
     await supabase.from("gtd_items").delete().eq("id", itemId);
+    if (snapshot) {
+      showToast(`"${snapshot.title}" excluído`, async () => {
+        const { data } = await supabase
+          .from("gtd_items")
+          .insert(snapshot)
+          .select("*")
+          .single();
+        if (data) {
+          setItems((prev) => [data as GtdItem, ...prev]);
+        }
+      });
+    }
   }
 
-  function showToast(msg: string) {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2800);
+  function showToast(message: string, undo?: () => Promise<void>) {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ message, undo });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 6000);
   }
+
+  async function handleUndoToast() {
+    if (!toast?.undo) return;
+    const undoFn = toast.undo;
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast(null);
+    await undoFn();
+  }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      const isTyping =
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+
+      if (e.key === "Escape") {
+        setSelectedItemId(null);
+        setMcpOpen(false);
+        setDiagOpen(false);
+        setPrefsOpen(false);
+        setMobileMenuOpen(false);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && toast?.undo) {
+        e.preventDefault();
+        handleUndoToast();
+        return;
+      }
+
+      if (!isTyping && (e.key.toLowerCase() === "n" || e.key === "/")) {
+        e.preventDefault();
+        captureInputRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   async function handleDropOnList(list: GtdList) {
     if (!draggingItemId) return;
@@ -355,6 +426,12 @@ export function GtdWorkspace({
     setDraggingItemId(null);
     setDragOverTarget(null);
     if (!item || item.list_id === list.id) return;
+
+    const prevSnapshot: Partial<GtdItem> = {
+      list_id: item.list_id,
+      is_project: item.is_project,
+      status: item.status,
+    };
 
     const patch: Partial<GtdItem> = { list_id: list.id };
     let note = `Movido para ${list.name}`;
@@ -371,31 +448,44 @@ export function GtdWorkspace({
     }
 
     await updateItem(item.id, patch);
-    showToast(note);
+    showToast(note, async () => {
+      await updateItem(item.id, prevSnapshot);
+    });
   }
 
   async function handleDropOnSmartView(view: "my_day" | "important") {
     if (!draggingItemId) return;
-    const itemId = draggingItemId;
+    const item = items.find((i) => i.id === draggingItemId);
     setDraggingItemId(null);
     setDragOverTarget(null);
+    if (!item) return;
 
     if (view === "my_day") {
-      await updateItem(itemId, { is_my_day: true });
-      showToast("Adicionado a ☀️ Meu Dia");
+      const prev = item.is_my_day;
+      await updateItem(item.id, { is_my_day: true });
+      showToast("Adicionado a ☀️ Meu Dia", async () => {
+        await updateItem(item.id, { is_my_day: prev });
+      });
     } else {
-      await updateItem(itemId, { is_important: true });
-      showToast("Marcado como ⭐ Importante");
+      const prev = item.is_important;
+      await updateItem(item.id, { is_important: true });
+      showToast("Marcado como ⭐ Importante", async () => {
+        await updateItem(item.id, { is_important: prev });
+      });
     }
   }
 
   async function handleDropOnContext(ctx: GtdContext) {
     if (!draggingItemId) return;
-    const itemId = draggingItemId;
+    const item = items.find((i) => i.id === draggingItemId);
     setDraggingItemId(null);
     setDragOverTarget(null);
-    await updateItem(itemId, { context_id: ctx.id });
-    showToast(`Contexto atualizado para ${ctx.name}`);
+    if (!item) return;
+    const prevContextId = item.context_id;
+    await updateItem(item.id, { context_id: ctx.id });
+    showToast(`Contexto atualizado para ${ctx.name}`, async () => {
+      await updateItem(item.id, { context_id: prevContextId });
+    });
   }
 
   async function handleCreateList(e: React.FormEvent) {
@@ -529,16 +619,24 @@ export function GtdWorkspace({
           setDragOverTarget(null);
         }}
         onClick={() => setSelectedItemId(item.id)}
-        className={`bg-white rounded-xl border px-4 py-3 flex items-start gap-3 transition cursor-grab active:cursor-grabbing ${
+        className={`group bg-white rounded-xl border px-3 sm:px-4 py-3 flex items-start gap-2.5 sm:gap-3 transition cursor-grab active:cursor-grabbing ${
           draggingItemId === item.id ? "opacity-50" : ""
         } ${
           isSelected
             ? "border-[#2564cf] ring-1 ring-[#2564cf]/30"
-            : "border-slate-200/80 hover:border-slate-300"
+            : "border-slate-200/80 hover:border-slate-300 hover:shadow-xs"
         }`}
       >
+        <span
+          title="Arraste para mover para outra lista, Meu Dia, Importante ou @contexto"
+          className="mt-1 text-slate-300 group-hover:text-slate-400 transition hidden sm:inline-flex shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </span>
+
         <button
           type="button"
+          title={isDone ? "Marcar como pendente" : "Concluir tarefa"}
           aria-label={isDone ? "Marcar como pendente" : "Concluir item"}
           onClick={(e) => {
             e.stopPropagation();
@@ -631,25 +729,51 @@ export function GtdWorkspace({
           </div>
         </div>
 
-        <button
-          type="button"
-          aria-label={
-            item.is_important
-              ? "Remover de Importante"
-              : "Marcar como Importante"
-          }
-          onClick={(e) => {
-            e.stopPropagation();
-            toggleImportant(item);
-          }}
-          className="p-1 text-slate-300 hover:text-rose-500 transition cursor-pointer shrink-0"
-        >
-          <Star
-            className={`w-4 h-4 ${
-              item.is_important ? "fill-rose-500 text-rose-500" : ""
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            title={item.is_my_day ? "Remover de Meu Dia" : "Adicionar a Meu Dia"}
+            aria-label={
+              item.is_my_day ? "Remover de Meu Dia" : "Adicionar a Meu Dia"
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              updateItem(item.id, { is_my_day: !item.is_my_day });
+            }}
+            className={`p-1 rounded transition cursor-pointer ${
+              item.is_my_day
+                ? "text-[#038387]"
+                : "text-slate-300 opacity-0 group-hover:opacity-100 hover:text-[#038387]"
             }`}
-          />
-        </button>
+          >
+            <Sun className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            title={
+              item.is_important
+                ? "Remover de Importante"
+                : "Marcar como Importante"
+            }
+            aria-label={
+              item.is_important
+                ? "Remover de Importante"
+                : "Marcar como Importante"
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleImportant(item);
+            }}
+            className="p-1 text-slate-300 hover:text-rose-500 transition cursor-pointer"
+          >
+            <Star
+              className={`w-4 h-4 ${
+                item.is_important ? "fill-rose-500 text-rose-500" : ""
+              }`}
+            />
+          </button>
+        </div>
       </div>
     );
   }
@@ -683,6 +807,7 @@ export function GtdWorkspace({
         <div className="space-y-0.5">
           <button
             type="button"
+            title="Foco de hoje — clique para ver ou arraste tarefas para cá"
             onDragOver={(e) => {
               e.preventDefault();
               setDragOverTarget("smart:my_day");
@@ -718,6 +843,7 @@ export function GtdWorkspace({
 
           <button
             type="button"
+            title="Prioridades — clique para ver ou arraste tarefas para cá"
             onDragOver={(e) => {
               e.preventDefault();
               setDragOverTarget("smart:important");
@@ -778,6 +904,10 @@ export function GtdWorkspace({
               return (
                 <div
                   key={list.id}
+                  title={
+                    LIST_TOOLTIPS[list.slug] ||
+                    `Lista ${list.name} — arraste tarefas para mover para cá`
+                  }
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDragOverTarget(`list:${list.id}`);
@@ -875,6 +1005,7 @@ export function GtdWorkspace({
                 <button
                   key={ctx.id}
                   type="button"
+                  title={`Filtrar por ${ctx.name} ou arrastar uma tarefa para atribuir`}
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDragOverTarget(`ctx:${ctx.id}`);
@@ -1004,14 +1135,25 @@ export function GtdWorkspace({
             <div className="relative hidden sm:block">
               <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
+                id="search-tasks-desktop"
+                name="search"
                 type="text"
                 aria-label="Buscar tarefas"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar..."
+                placeholder="Buscar... (atalho /)"
                 className="pl-8 pr-3 py-1.5 text-xs bg-slate-100 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2564cf]/30 w-44"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen((v) => !v)}
+              aria-label="Buscar tarefas"
+              title="Buscar tarefas"
+              className="sm:hidden p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
+              <Search className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={handleRefresh}
@@ -1026,6 +1168,22 @@ export function GtdWorkspace({
           </div>
         </header>
 
+        {mobileSearchOpen && (
+          <div className="sm:hidden bg-white border-b border-slate-200 px-4 py-2">
+            <input
+              id="search-tasks-mobile"
+              name="search-mobile"
+              type="text"
+              autoFocus
+              aria-label="Buscar tarefas no celular"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar tarefas..."
+              className="w-full px-3 py-1.5 text-xs bg-slate-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
+            />
+          </div>
+        )}
+
         {/* Quick Capture + List */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
           <form
@@ -1034,12 +1192,15 @@ export function GtdWorkspace({
           >
             <Plus className="w-5 h-5 text-[#2564cf] shrink-0" />
             <input
+              ref={captureInputRef}
+              id="quick-capture-input"
+              name="quick-capture"
               type="text"
               aria-label="Capturar nova tarefa"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
               disabled={capturing}
-              placeholder={`Capturar em ${headerTitle}... (Pressione Enter)`}
+              placeholder={`Capturar em ${headerTitle}... (Enter para salvar · Atalho N)`}
               className="flex-1 text-sm bg-transparent focus:outline-none placeholder:text-slate-400"
             />
             {quickTitle.trim() && (
@@ -1066,6 +1227,13 @@ export function GtdWorkspace({
           ) : (
             <div className="space-y-4">
               <div className="space-y-1.5">{activeItems.map(renderItemCard)}</div>
+              {activeItems.length > 0 && (
+                <p className="text-[11px] text-slate-400 hidden sm:block px-1">
+                  Dica: clique para esclarecer ou arraste qualquer item para{" "}
+                  <strong>Projetos</strong>, <strong>Próximas Ações</strong>,{" "}
+                  <strong>Meu Dia</strong> ou um <strong>@contexto</strong>.
+                </p>
+              )}
 
               {completedItems.length > 0 && (
                 <div className="pt-2">
@@ -1470,9 +1638,23 @@ export function GtdWorkspace({
         onSave={handleSavePreferences}
       />
 
-      {toastMessage && (
-        <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg">
-          {toastMessage}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl flex items-center gap-3"
+        >
+          <span>{toast.message}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              onClick={handleUndoToast}
+              className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-amber-300 font-semibold flex items-center gap-1 transition cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Desfazer
+            </button>
+          )}
         </div>
       )}
     </div>
