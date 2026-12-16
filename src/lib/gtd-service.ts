@@ -1,5 +1,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { GtdContext, GtdItem, GtdList, ItemStatus, UserGtdPreferences } from "./types";
+import type {
+  GtdContext,
+  GtdItem,
+  GtdList,
+  GtdStep,
+  ItemStatus,
+  UserGtdPreferences,
+} from "./types";
 
 export async function getUserStructure(supabase: SupabaseClient, userId: string) {
   const [listsRes, contextsRes, prefsRes] = await Promise.all([
@@ -116,6 +123,10 @@ export async function captureItem(
     listSlugOrId?: string;
     contextNameOrId?: string;
     dueDate?: string;
+    isImportant?: boolean;
+    isMyDay?: boolean;
+    steps?: GtdStep[];
+    recurrence?: string;
     source?: string;
   }
 ): Promise<GtdItem> {
@@ -131,6 +142,10 @@ export async function captureItem(
       title: input.title.trim(),
       notes: input.notes?.trim() ?? "",
       due_date: input.dueDate ?? null,
+      is_important: input.isImportant ?? false,
+      is_my_day: input.isMyDay ?? false,
+      steps: input.steps ?? [],
+      recurrence: input.recurrence ?? null,
       source: input.source ?? "web",
       status: "pending",
     })
@@ -185,6 +200,10 @@ export async function clarifyAndOrganizeItem(
     nextAction?: string;
     contextNameOrId?: string | null;
     isProject?: boolean;
+    isImportant?: boolean;
+    isMyDay?: boolean;
+    steps?: GtdStep[];
+    recurrence?: string | null;
     waitingFor?: string | null;
     dueDate?: string | null;
     notes?: string;
@@ -202,6 +221,10 @@ export async function clarifyAndOrganizeItem(
   if (input.title !== undefined) updates.title = input.title.trim();
   if (input.nextAction !== undefined) updates.next_action = input.nextAction.trim();
   if (input.isProject !== undefined) updates.is_project = input.isProject;
+  if (input.isImportant !== undefined) updates.is_important = input.isImportant;
+  if (input.isMyDay !== undefined) updates.is_my_day = input.isMyDay;
+  if (input.steps !== undefined) updates.steps = input.steps;
+  if (input.recurrence !== undefined) updates.recurrence = input.recurrence;
   if (input.waitingFor !== undefined) updates.waiting_for = input.waitingFor;
   if (input.dueDate !== undefined) updates.due_date = input.dueDate;
   if (input.notes !== undefined) updates.notes = input.notes;
@@ -226,7 +249,9 @@ export async function getWeeklyReviewSummary(supabase: SupabaseClient, userId: s
   ]);
 
   const today = new Date().toISOString().slice(0, 10);
-  const activeItems = items.filter((i) => i.status !== "done");
+  const activeItems = items.filter(
+    (i) => i.status !== "done" && i.status !== "canceled"
+  );
   const listCounts = lists.map((list) => ({
     slug: list.slug,
     name: list.name,

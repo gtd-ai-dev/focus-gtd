@@ -32,6 +32,8 @@ export async function POST(request: Request) {
           ? body.contextNameOrId
           : undefined,
       dueDate: typeof body.dueDate === "string" ? body.dueDate : undefined,
+      isImportant: typeof body.isImportant === "boolean" ? body.isImportant : undefined,
+      isMyDay: typeof body.isMyDay === "boolean" ? body.isMyDay : undefined,
       source: typeof body.source === "string" ? body.source : "mcp",
     });
     return NextResponse.json(item, { status: 201 });

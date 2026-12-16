@@ -7,6 +7,8 @@ import type {
   GtdContext,
   GtdItem,
   GtdList,
+  GtdStep,
+  ItemStatus,
   McpTokenInfo,
   UserGtdPreferences,
 } from "@/lib/types";
@@ -35,6 +37,12 @@ import {
   UserCheck,
   FolderPlus,
   Bot,
+  Sun,
+  Star,
+  ChevronDown,
+  ChevronRight,
+  Repeat,
+  RefreshCw,
 } from "lucide-react";
 
 interface GtdWorkspaceProps {
@@ -46,6 +54,22 @@ interface GtdWorkspaceProps {
   initialPreferences: UserGtdPreferences;
   initialTokens: McpTokenInfo[];
 }
+
+type SmartView = "my_day" | "important" | null;
+
+const STATUS_META: Record<
+  ItemStatus,
+  { label: string; badgeClass: string }
+> = {
+  pending: { label: "Pendente", badgeClass: "bg-slate-100 text-slate-600" },
+  in_progress: {
+    label: "🔄 Em andamento",
+    badgeClass: "bg-blue-50 text-blue-700",
+  },
+  paused: { label: "⏸️ Pausado", badgeClass: "bg-amber-50 text-amber-700" },
+  done: { label: "✅ Concluído", badgeClass: "bg-emerald-50 text-emerald-700" },
+  canceled: { label: "❌ Cancelado", badgeClass: "bg-rose-50 text-rose-700" },
+};
 
 function ListIcon({ icon, color }: { icon: string; color: string }) {
   const props = { className: "w-4 h-4 shrink-0", style: { color } };
@@ -67,6 +91,12 @@ function ListIcon({ icon, color }: { icon: string; color: string }) {
   }
 }
 
+function addDaysIso(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export function GtdWorkspace({
   userEmail,
   userId,
@@ -84,21 +114,26 @@ export function GtdWorkspace({
 
   const [lists, setLists] = useState<GtdList[]>(initialLists);
   const [contexts, setContexts] = useState<GtdContext[]>(initialContexts);
-  const [items, setItems] = useState<GtdItem[]>(initialItems);
+  const [items, setItems] = useState<GtdItem[]>(
+    initialItems.map((i) => ({ ...i, steps: Array.isArray(i.steps) ? i.steps : [] }))
+  );
   const [preferences, setPreferences] =
     useState<UserGtdPreferences>(initialPreferences);
   const [tokens, setTokens] = useState<McpTokenInfo[]>(initialTokens);
 
+  const [smartView, setSmartView] = useState<SmartView>(null);
   const [activeListId, setActiveListId] = useState<string>(
     initialLists.find((l) => l.is_inbox)?.id ?? initialLists[0]?.id ?? ""
   );
   const [activeContextId, setActiveContextId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [showDone, setShowDone] = useState(false);
+  const [completedOpen, setCompletedOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Quick capture
+  // Quick capture & steps
   const [quickTitle, setQuickTitle] = useState("");
   const [capturing, setCapturing] = useState(false);
+  const [newStepTitle, setNewStepTitle] = useState("");
 
   // Custom list / context creation
   const [newListName, setNewListName] = useState("");
@@ -118,15 +153,20 @@ export function GtdWorkspace({
   const activeList = lists.find((l) => l.id === activeListId) ?? lists[0];
   const selectedItem = items.find((i) => i.id === selectedItemId) ?? null;
 
-  const filteredItems = useMemo(() => {
+  const isActiveStatus = (s: ItemStatus) =>
+    s !== "done" && s !== "canceled";
+
+  const scopedItems = useMemo(() => {
     return items.filter((item) => {
-      if (activeContextId) {
+      if (smartView === "my_day") {
+        if (!item.is_my_day) return false;
+      } else if (smartView === "important") {
+        if (!item.is_important) return false;
+      } else if (activeContextId) {
         if (item.context_id !== activeContextId) return false;
       } else if (activeListId && item.list_id !== activeListId) {
         return false;
       }
-
-      if (!showDone && item.status === "done") return false;
 
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -139,7 +179,46 @@ export function GtdWorkspace({
 
       return true;
     });
-  }, [items, activeListId, activeContextId, showDone, searchQuery]);
+  }, [items, smartView, activeListId, activeContextId, searchQuery]);
+
+  const activeItems = useMemo(
+    () => scopedItems.filter((i) => isActiveStatus(i.status)),
+    [scopedItems]
+  );
+  const completedItems = useMemo(
+    () => scopedItems.filter((i) => !isActiveStatus(i.status)),
+    [scopedItems]
+  );
+
+  const myDayCount = useMemo(
+    () => items.filter((i) => i.is_my_day && isActiveStatus(i.status)).length,
+    [items]
+  );
+  const importantCount = useMemo(
+    () => items.filter((i) => i.is_important && isActiveStatus(i.status)).length,
+    [items]
+  );
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      const { data } = await supabase
+        .from("gtd_items")
+        .select("*")
+        .eq("user_id", userId)
+        .order("created_at", { ascending: false });
+      if (data) {
+        setItems(
+          (data as GtdItem[]).map((i) => ({
+            ...i,
+            steps: Array.isArray(i.steps) ? i.steps : [],
+          }))
+        );
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function handleQuickCapture(e: React.FormEvent) {
     e.preventDefault();
@@ -148,9 +227,9 @@ export function GtdWorkspace({
     setCapturing(true);
 
     try {
-      const targetListId = activeContextId
-        ? lists.find((l) => l.is_inbox)?.id ?? activeList.id
-        : activeList.id;
+      const inboxId = lists.find((l) => l.is_inbox)?.id ?? activeList.id;
+      const targetListId =
+        smartView || activeContextId ? inboxId : activeList.id;
 
       const { data, error } = await supabase
         .from("gtd_items")
@@ -159,6 +238,8 @@ export function GtdWorkspace({
           list_id: targetListId,
           context_id: activeContextId,
           title,
+          is_my_day: smartView === "my_day",
+          is_important: smartView === "important",
           source: "web",
           status: "pending",
         })
@@ -166,7 +247,10 @@ export function GtdWorkspace({
         .single();
 
       if (!error && data) {
-        setItems((prev) => [data as GtdItem, ...prev]);
+        setItems((prev) => [
+          { ...(data as GtdItem), steps: [] },
+          ...prev,
+        ]);
         setQuickTitle("");
       }
     } finally {
@@ -175,13 +259,24 @@ export function GtdWorkspace({
   }
 
   async function toggleDone(item: GtdItem) {
-    const nextStatus = item.status === "done" ? "pending" : "done";
+    const nextStatus: ItemStatus = item.status === "done" ? "pending" : "done";
     setItems((prev) =>
       prev.map((i) => (i.id === item.id ? { ...i, status: nextStatus } : i))
     );
     await supabase
       .from("gtd_items")
       .update({ status: nextStatus })
+      .eq("id", item.id);
+  }
+
+  async function toggleImportant(item: GtdItem) {
+    const nextVal = !item.is_important;
+    setItems((prev) =>
+      prev.map((i) => (i.id === item.id ? { ...i, is_important: nextVal } : i))
+    );
+    await supabase
+      .from("gtd_items")
+      .update({ is_important: nextVal })
       .eq("id", item.id);
   }
 
@@ -207,6 +302,35 @@ export function GtdWorkspace({
     }
 
     await supabase.from("gtd_items").update(patch).eq("id", itemId);
+  }
+
+  async function handleAddStep(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedItem || !newStepTitle.trim()) return;
+    const nextSteps: GtdStep[] = [
+      ...(selectedItem.steps ?? []),
+      {
+        id: crypto.randomUUID(),
+        title: newStepTitle.trim(),
+        done: false,
+      },
+    ];
+    setNewStepTitle("");
+    await updateItem(selectedItem.id, { steps: nextSteps });
+  }
+
+  async function handleToggleStep(stepId: string) {
+    if (!selectedItem) return;
+    const nextSteps = (selectedItem.steps ?? []).map((s) =>
+      s.id === stepId ? { ...s, done: !s.done } : s
+    );
+    await updateItem(selectedItem.id, { steps: nextSteps });
+  }
+
+  async function handleRemoveStep(stepId: string) {
+    if (!selectedItem) return;
+    const nextSteps = (selectedItem.steps ?? []).filter((s) => s.id !== stepId);
+    await updateItem(selectedItem.id, { steps: nextSteps });
   }
 
   async function deleteItem(itemId: string) {
@@ -246,6 +370,7 @@ export function GtdWorkspace({
       setLists((prev) => [...prev, data as GtdList]);
       setNewListName("");
       setAddingList(false);
+      setSmartView(null);
       setActiveContextId(null);
       setActiveListId(data.id);
     }
@@ -299,6 +424,165 @@ export function GtdWorkspace({
     router.refresh();
   }
 
+  const headerTitle =
+    smartView === "my_day"
+      ? "Meu Dia"
+      : smartView === "important"
+      ? "Importante"
+      : activeContextId
+      ? contexts.find((c) => c.id === activeContextId)?.name ?? "Contexto"
+      : activeList?.name ?? "Inbox";
+
+  const headerColor =
+    smartView === "my_day"
+      ? "#038387"
+      : smartView === "important"
+      ? "#c50f1f"
+      : activeContextId
+      ? "#038387"
+      : activeList?.color ?? "#2564cf";
+
+  const todayFormatted = new Date().toLocaleDateString("pt-BR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+
+  function renderItemCard(item: GtdItem) {
+    const ctx = contexts.find((c) => c.id === item.context_id);
+    const isDone = item.status === "done";
+    const isCanceled = item.status === "canceled";
+    const isSelected = selectedItemId === item.id;
+    const steps = item.steps ?? [];
+    const doneSteps = steps.filter((s) => s.done).length;
+
+    return (
+      <div
+        key={item.id}
+        onClick={() => setSelectedItemId(item.id)}
+        className={`bg-white rounded-xl border px-4 py-3 flex items-start gap-3 transition cursor-pointer ${
+          isSelected
+            ? "border-[#2564cf] ring-1 ring-[#2564cf]/30"
+            : "border-slate-200/80 hover:border-slate-300"
+        }`}
+      >
+        <button
+          type="button"
+          aria-label={isDone ? "Marcar como pendente" : "Concluir item"}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleDone(item);
+          }}
+          className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
+            isDone
+              ? "bg-[#2564cf] border-[#2564cf] text-white"
+              : "border-slate-300 hover:border-[#2564cf]"
+          }`}
+        >
+          {isDone && <Check className="w-3 h-3" />}
+        </button>
+
+        <div className="flex-1 min-w-0">
+          <div
+            className={`text-sm font-medium ${
+              isDone || isCanceled
+                ? "line-through text-slate-400"
+                : "text-slate-800"
+            }`}
+          >
+            {item.title}
+          </div>
+
+          {item.next_action && (
+            <div className="text-xs text-[#0f7b0f] mt-0.5">
+              ⚡ Próxima ação: {item.next_action}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+            {item.status !== "pending" && item.status !== "done" && (
+              <span
+                className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                  STATUS_META[item.status].badgeClass
+                }`}
+              >
+                {STATUS_META[item.status].label}
+              </span>
+            )}
+            {item.is_my_day && smartView !== "my_day" && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 flex items-center gap-1 font-medium">
+                <Sun className="w-3 h-3" />
+                Meu Dia
+              </span>
+            )}
+            {steps.length > 0 && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-medium">
+                ☑ {doneSteps} de {steps.length} etapas
+              </span>
+            )}
+            {ctx && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 font-medium">
+                {ctx.name}
+              </span>
+            )}
+            {item.is_project && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-medium">
+                Projeto
+              </span>
+            )}
+            {item.waiting_for && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 font-medium">
+                ⏳ {item.waiting_for}
+              </span>
+            )}
+            {item.due_date && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 flex items-center gap-1">
+                <Calendar className="w-3 h-3" />
+                {item.due_date}
+              </span>
+            )}
+            {item.recurrence && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 flex items-center gap-1">
+                <Repeat className="w-3 h-3" />
+                {item.recurrence === "daily"
+                  ? "Diário"
+                  : item.recurrence === "weekly"
+                  ? "Semanal"
+                  : "Mensal"}
+              </span>
+            )}
+            {item.source === "mcp" && (
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 flex items-center gap-1 font-medium">
+                <Bot className="w-3 h-3" />
+                via IA/MCP
+              </span>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          aria-label={
+            item.is_important
+              ? "Remover de Importante"
+              : "Marcar como Importante"
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleImportant(item);
+          }}
+          className="p-1 text-slate-300 hover:text-rose-500 transition cursor-pointer shrink-0"
+        >
+          <Star
+            className={`w-4 h-4 ${
+              item.is_important ? "fill-rose-500 text-rose-500" : ""
+            }`}
+          />
+        </button>
+      </div>
+    );
+  }
+
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90 w-72">
       {/* Brand + User */}
@@ -314,6 +598,7 @@ export function GtdWorkspace({
         </div>
         <button
           onClick={handleSignOut}
+          aria-label="Sair"
           className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-slate-100"
           title="Sair"
         >
@@ -323,13 +608,65 @@ export function GtdWorkspace({
 
       {/* Lists */}
       <div className="flex-1 overflow-y-auto p-3 space-y-5">
-        <div>
+        {/* Smart Lists (Microsoft To Do style) */}
+        <div className="space-y-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSmartView("my_day");
+              setActiveContextId(null);
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
+              smartView === "my_day"
+                ? "bg-teal-50 text-teal-800 font-medium"
+                : "text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Sun className="w-4 h-4 text-[#038387]" />
+              Meu Dia
+            </span>
+            {myDayCount > 0 && (
+              <span className="text-xs px-1.5 py-0.5 rounded-full bg-slate-200/70 text-slate-600 font-medium">
+                {myDayCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSmartView("important");
+              setActiveContextId(null);
+              setMobileMenuOpen(false);
+            }}
+            className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
+              smartView === "important"
+                ? "bg-rose-50 text-rose-800 font-medium"
+                : "text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Star className="w-4 h-4 text-rose-600" />
+              Importante
+            </span>
+            {importantCount > 0 && (
+              <span className="text-xs px-1.5 py-0.5 rounded-full bg-slate-200/70 text-slate-600 font-medium">
+                {importantCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="border-t border-slate-100 pt-3">
           <div className="px-2 mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Minhas Listas GTD
             </span>
             <button
               type="button"
+              aria-label="Nova lista customizada"
               onClick={() => setAddingList((v) => !v)}
               className="p-1 rounded hover:bg-slate-100 text-slate-500"
               title="Nova lista customizada"
@@ -341,9 +678,10 @@ export function GtdWorkspace({
           <div className="space-y-0.5">
             {lists.map((list) => {
               const count = items.filter(
-                (i) => i.list_id === list.id && i.status !== "done"
+                (i) => i.list_id === list.id && isActiveStatus(i.status)
               ).length;
-              const isActive = !activeContextId && activeListId === list.id;
+              const isActive =
+                !smartView && !activeContextId && activeListId === list.id;
               return (
                 <div
                   key={list.id}
@@ -353,6 +691,7 @@ export function GtdWorkspace({
                       : "text-slate-700 hover:bg-slate-100"
                   }`}
                   onClick={() => {
+                    setSmartView(null);
                     setActiveContextId(null);
                     setActiveListId(list.id);
                     setMobileMenuOpen(false);
@@ -371,6 +710,7 @@ export function GtdWorkspace({
                     {!list.is_inbox && (
                       <button
                         type="button"
+                        aria-label={`Remover lista ${list.name}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleDeleteList(list);
@@ -415,6 +755,7 @@ export function GtdWorkspace({
             </span>
             <button
               type="button"
+              aria-label="Novo contexto"
               onClick={() => setAddingContext((v) => !v)}
               className="p-1 rounded hover:bg-slate-100 text-slate-500"
               title="Novo @contexto"
@@ -425,12 +766,13 @@ export function GtdWorkspace({
 
           <div className="flex flex-wrap gap-1.5 px-1">
             {contexts.map((ctx) => {
-              const selected = activeContextId === ctx.id;
+              const selected = !smartView && activeContextId === ctx.id;
               return (
                 <button
                   key={ctx.id}
                   type="button"
                   onClick={() => {
+                    setSmartView(null);
                     setActiveContextId(selected ? null : ctx.id);
                     setMobileMenuOpen(false);
                   }}
@@ -529,19 +871,16 @@ export function GtdWorkspace({
             <div className="min-w-0">
               <h1
                 className="text-lg sm:text-xl font-bold truncate"
-                style={{
-                  color: activeContextId
-                    ? "#038387"
-                    : activeList?.color ?? "#2564cf",
-                }}
+                style={{ color: headerColor }}
               >
-                {activeContextId
-                  ? contexts.find((c) => c.id === activeContextId)?.name
-                  : activeList?.name ?? "Inbox"}
+                {headerTitle}
               </h1>
-              <p className="text-xs text-slate-400">
-                {filteredItems.length}{" "}
-                {filteredItems.length === 1 ? "item" : "itens"}
+              <p className="text-xs text-slate-400 capitalize">
+                {smartView === "my_day"
+                  ? `${todayFormatted} · ${activeItems.length} itens`
+                  : `${activeItems.length} ${
+                      activeItems.length === 1 ? "item ativo" : "itens ativos"
+                    }`}
               </p>
             </div>
           </div>
@@ -551,6 +890,7 @@ export function GtdWorkspace({
               <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
+                aria-label="Buscar tarefas"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Buscar..."
@@ -559,14 +899,14 @@ export function GtdWorkspace({
             </div>
             <button
               type="button"
-              onClick={() => setShowDone((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
-                showDone
-                  ? "bg-slate-800 text-white border-slate-800"
-                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-              }`}
+              onClick={handleRefresh}
+              aria-label="Sincronizar tarefas"
+              title="Sincronizar tarefas (atualizar capturas via IA/MCP)"
+              className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
             >
-              {showDone ? "Ocultar concluídas" : "Ver concluídas"}
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
+              />
             </button>
           </div>
         </header>
@@ -580,14 +920,11 @@ export function GtdWorkspace({
             <Plus className="w-5 h-5 text-[#2564cf] shrink-0" />
             <input
               type="text"
+              aria-label="Capturar nova tarefa"
               value={quickTitle}
               onChange={(e) => setQuickTitle(e.target.value)}
               disabled={capturing}
-              placeholder={`Capturar em ${
-                activeContextId
-                  ? contexts.find((c) => c.id === activeContextId)?.name
-                  : activeList?.name ?? "Inbox"
-              }... (Pressione Enter)`}
+              placeholder={`Capturar em ${headerTitle}... (Pressione Enter)`}
               className="flex-1 text-sm bg-transparent focus:outline-none placeholder:text-slate-400"
             />
             {quickTitle.trim() && (
@@ -601,99 +938,41 @@ export function GtdWorkspace({
             )}
           </form>
 
-          {filteredItems.length === 0 ? (
+          {activeItems.length === 0 && completedItems.length === 0 ? (
             <div className="text-center py-14 text-slate-400">
               <p className="text-sm font-medium text-slate-500">
                 Nada por aqui ainda.
               </p>
               <p className="text-xs mt-1">
-                Capture acima ou envie tarefas direto pelo Claude, Gemini ou
-                Copilot via MCP!
+                Capture acima ou envie tarefas direto pelo ChatGPT, Claude,
+                Gemini ou Meta Muse!
               </p>
             </div>
           ) : (
-            <div className="space-y-1.5">
-              {filteredItems.map((item) => {
-                const ctx = contexts.find((c) => c.id === item.context_id);
-                const isDone = item.status === "done";
-                const isSelected = selectedItemId === item.id;
+            <div className="space-y-4">
+              <div className="space-y-1.5">{activeItems.map(renderItemCard)}</div>
 
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => setSelectedItemId(item.id)}
-                    className={`bg-white rounded-xl border px-4 py-3 flex items-start gap-3 transition cursor-pointer ${
-                      isSelected
-                        ? "border-[#2564cf] ring-1 ring-[#2564cf]/30"
-                        : "border-slate-200/80 hover:border-slate-300"
-                    }`}
+              {completedItems.length > 0 && (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setCompletedOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-200/70 hover:bg-slate-200 text-xs font-medium text-slate-700 transition cursor-pointer"
                   >
-                    <button
-                      type="button"
-                      aria-label={isDone ? "Marcar como pendente" : "Concluir item"}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleDone(item);
-                      }}
-                      className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition cursor-pointer ${
-                        isDone
-                          ? "bg-[#2564cf] border-[#2564cf] text-white"
-                          : "border-slate-300 hover:border-[#2564cf]"
-                      }`}
-                    >
-                      {isDone && <Check className="w-3 h-3" />}
-                    </button>
-
-                    <div className="flex-1 min-w-0">
-                      <div
-                        className={`text-sm font-medium ${
-                          isDone
-                            ? "line-through text-slate-400"
-                            : "text-slate-800"
-                        }`}
-                      >
-                        {item.title}
-                      </div>
-
-                      {item.next_action && (
-                        <div className="text-xs text-[#0f7b0f] mt-0.5">
-                          ⚡ Próxima ação: {item.next_action}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                        {ctx && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 font-medium">
-                            {ctx.name}
-                          </span>
-                        )}
-                        {item.is_project && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-medium">
-                            Projeto
-                          </span>
-                        )}
-                        {item.waiting_for && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 font-medium">
-                            ⏳ {item.waiting_for}
-                          </span>
-                        )}
-                        {item.due_date && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 flex items-center gap-1">
-                            <Calendar className="w-3 h-3" />
-                            {item.due_date}
-                          </span>
-                        )}
-                        {item.source === "mcp" && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 flex items-center gap-1 font-medium">
-                            <Bot className="w-3 h-3" />
-                            via IA/MCP
-                          </span>
-                        )}
-                      </div>
+                    {completedOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                    Concluída / Cancelada ({completedItems.length})
+                  </button>
+                  {completedOpen && (
+                    <div className="mt-2 space-y-1.5">
+                      {completedItems.map(renderItemCard)}
                     </div>
-                  </div>
-                );
-              })}
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -717,19 +996,118 @@ export function GtdWorkspace({
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 mb-1">
-                Título capturado
-              </label>
-              <input
-                type="text"
-                value={selectedItem.title}
-                onChange={(e) =>
-                  updateItem(selectedItem.id, { title: e.target.value }, 450)
-                }
-                className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
-              />
+            {/* Title + Important star */}
+            <div className="flex items-start gap-2">
+              <div className="flex-1">
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  Título capturado
+                </label>
+                <input
+                  type="text"
+                  value={selectedItem.title}
+                  onChange={(e) =>
+                    updateItem(selectedItem.id, { title: e.target.value }, 450)
+                  }
+                  className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
+                />
+              </div>
+              <button
+                type="button"
+                aria-label="Alternar Importante"
+                onClick={() => toggleImportant(selectedItem)}
+                className="mt-6 p-2 rounded-lg border border-slate-200 hover:bg-rose-50 cursor-pointer"
+                title="Marcar como Importante"
+              >
+                <Star
+                  className={`w-4 h-4 ${
+                    selectedItem.is_important
+                      ? "fill-rose-500 text-rose-500"
+                      : "text-slate-400"
+                  }`}
+                />
+              </button>
             </div>
+
+            {/* Subtask Steps (Microsoft To Do style) */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+              <div className="text-xs font-semibold text-slate-700">
+                Etapas / Subtarefas ({selectedItem.steps?.length ?? 0})
+              </div>
+              {(selectedItem.steps ?? []).map((step) => (
+                <div
+                  key={step.id}
+                  className="flex items-center justify-between gap-2 text-xs bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/70"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleStep(step.id)}
+                    className="flex items-center gap-2 text-left flex-1 min-w-0 cursor-pointer"
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                        step.done
+                          ? "bg-[#2564cf] border-[#2564cf] text-white"
+                          : "border-slate-300"
+                      }`}
+                    >
+                      {step.done && <Check className="w-2.5 h-2.5" />}
+                    </span>
+                    <span
+                      className={`truncate ${
+                        step.done ? "line-through text-slate-400" : "text-slate-700"
+                      }`}
+                    >
+                      {step.title}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Remover etapa"
+                    onClick={() => handleRemoveStep(step.id)}
+                    className="text-slate-400 hover:text-red-500"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+              <form onSubmit={handleAddStep} className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={newStepTitle}
+                  onChange={(e) => setNewStepTitle(e.target.value)}
+                  placeholder="+ Adicionar etapa..."
+                  className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
+                />
+                {newStepTitle.trim() && (
+                  <button
+                    type="submit"
+                    className="px-2.5 py-1.5 bg-[#2564cf] text-white text-xs rounded-lg"
+                  >
+                    +
+                  </button>
+                )}
+              </form>
+            </div>
+
+            {/* My Day toggle */}
+            <button
+              type="button"
+              onClick={() =>
+                updateItem(selectedItem.id, {
+                  is_my_day: !selectedItem.is_my_day,
+                })
+              }
+              className={`w-full px-3 py-2.5 rounded-lg border text-xs font-medium flex items-center gap-2 transition cursor-pointer ${
+                selectedItem.is_my_day
+                  ? "bg-teal-50 border-teal-200 text-teal-800"
+                  : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Sun className="w-4 h-4 text-[#038387]" />
+              {selectedItem.is_my_day
+                ? "Adicionado a Meu Dia (clique para remover)"
+                : "Adicionar a Meu Dia"}
+            </button>
 
             <div>
               <label className="block text-xs font-medium text-slate-500 mb-1">
@@ -739,11 +1117,59 @@ export function GtdWorkspace({
                 type="text"
                 value={selectedItem.next_action}
                 onChange={(e) =>
-                  updateItem(selectedItem.id, { next_action: e.target.value }, 450)
+                  updateItem(
+                    selectedItem.id,
+                    { next_action: e.target.value },
+                    450
+                  )
                 }
                 placeholder="Ex: Ligar para clínica X e agendar..."
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0f7b0f]/30"
               />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  Status
+                </label>
+                <select
+                  value={selectedItem.status}
+                  onChange={(e) =>
+                    updateItem(selectedItem.id, {
+                      status: e.target.value as ItemStatus,
+                    })
+                  }
+                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="pending">⬜ Pendente</option>
+                  <option value="in_progress">🔄 Em andamento</option>
+                  <option value="paused">⏸️ Pausado</option>
+                  <option value="done">✅ Concluído</option>
+                  <option value="canceled">❌ Cancelado</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
+                  <Repeat className="w-3.5 h-3.5" />
+                  Repetir
+                </label>
+                <select
+                  value={selectedItem.recurrence ?? ""}
+                  onChange={(e) =>
+                    updateItem(selectedItem.id, {
+                      recurrence: e.target.value || null,
+                    })
+                  }
+                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="">Não repetir</option>
+                  <option value="daily">Diariamente</option>
+                  <option value="weekly">Semanalmente</option>
+                  <option value="monthly">Mensalmente</option>
+                </select>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -791,43 +1217,70 @@ export function GtdWorkspace({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5" />
-                  Prazo
-                </label>
-                <input
-                  type="date"
-                  value={selectedItem.due_date ?? ""}
-                  onChange={(e) =>
-                    updateItem(selectedItem.id, {
-                      due_date: e.target.value || null,
-                    })
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5" />
+                Prazo
+              </label>
+              <input
+                type="date"
+                value={selectedItem.due_date ?? ""}
+                onChange={(e) =>
+                  updateItem(selectedItem.id, {
+                    due_date: e.target.value || null,
+                  })
+                }
+                className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg"
+              />
+              <div className="flex gap-1.5 mt-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateItem(selectedItem.id, { due_date: addDaysIso(0) })
                   }
-                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg"
-                />
+                  className="px-2 py-1 text-[11px] bg-slate-100 hover:bg-slate-200 rounded"
+                >
+                  Hoje
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateItem(selectedItem.id, { due_date: addDaysIso(1) })
+                  }
+                  className="px-2 py-1 text-[11px] bg-slate-100 hover:bg-slate-200 rounded"
+                >
+                  Amanhã
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateItem(selectedItem.id, { due_date: addDaysIso(7) })
+                  }
+                  className="px-2 py-1 text-[11px] bg-slate-100 hover:bg-slate-200 rounded"
+                >
+                  Próx. semana
+                </button>
               </div>
+            </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5" />
-                  Aguardando de
-                </label>
-                <input
-                  type="text"
-                  value={selectedItem.waiting_for ?? ""}
-                  onChange={(e) =>
-                    updateItem(
-                      selectedItem.id,
-                      { waiting_for: e.target.value || null },
-                      450
-                    )
-                  }
-                  placeholder="Nome / Área"
-                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
+                <UserCheck className="w-3.5 h-3.5" />
+                Aguardando resposta de
+              </label>
+              <input
+                type="text"
+                value={selectedItem.waiting_for ?? ""}
+                onChange={(e) =>
+                  updateItem(
+                    selectedItem.id,
+                    { waiting_for: e.target.value || null },
+                    450
+                  )
+                }
+                placeholder="Nome / Área (se delegado)"
+                className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg"
+              />
             </div>
 
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer pt-1">
@@ -847,7 +1300,7 @@ export function GtdWorkspace({
                 Anotações
               </label>
               <textarea
-                rows={4}
+                rows={3}
                 value={selectedItem.notes}
                 onChange={(e) =>
                   updateItem(selectedItem.id, { notes: e.target.value }, 450)
@@ -889,8 +1342,8 @@ export function GtdWorkspace({
       <DiagnosticModal
         open={diagOpen}
         onClose={() => setDiagOpen(false)}
-        listName={activeList?.name ?? "Inbox"}
-        items={filteredItems}
+        listName={headerTitle}
+        items={activeItems}
         workflowStyle={preferences.workflow_style}
         onSelectItem={(item) => setSelectedItemId(item.id)}
       />
