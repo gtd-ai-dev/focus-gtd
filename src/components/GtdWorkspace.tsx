@@ -45,6 +45,8 @@ import {
   RefreshCw,
   GripVertical,
   Undo2,
+  AlertTriangle,
+  CheckSquare,
 } from "lucide-react";
 
 interface GtdWorkspaceProps {
@@ -62,6 +64,13 @@ type SmartView = "my_day" | "important" | null;
 interface ToastState {
   message: string;
   undo?: () => Promise<void>;
+}
+
+interface ConfirmDialogState {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  onConfirm: () => Promise<void>;
 }
 
 const LIST_TOOLTIPS: Record<string, string> = {
@@ -166,6 +175,10 @@ export function GtdWorkspace({
   // Mobile drawer & detail drawer
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [lastClickedId, setLastClickedId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] =
+    useState<ConfirmDialogState | null>(null);
 
   // Modals
   const [mcpOpen, setMcpOpen] = useState(false);
@@ -228,6 +241,7 @@ export function GtdWorkspace({
         .from("gtd_items")
         .select("*")
         .eq("user_id", userId)
+        .is("deleted_at", null)
         .order("created_at", { ascending: false });
       if (data) {
         setItems(
@@ -355,23 +369,86 @@ export function GtdWorkspace({
     await updateItem(selectedItem.id, { steps: nextSteps });
   }
 
-  async function deleteItem(itemId: string) {
-    const snapshot = items.find((i) => i.id === itemId);
-    setItems((prev) => prev.filter((i) => i.id !== itemId));
-    if (selectedItemId === itemId) setSelectedItemId(null);
-    await supabase.from("gtd_items").delete().eq("id", itemId);
-    if (snapshot) {
-      showToast(`"${snapshot.title}" excluído`, async () => {
-        const { data } = await supabase
-          .from("gtd_items")
-          .insert(snapshot)
-          .select("*")
-          .single();
-        if (data) {
-          setItems((prev) => [data as GtdItem, ...prev]);
+  async function bulkUpdateItems(
+    targetIds: string[],
+    patchBuilder: (item: GtdItem) => Partial<GtdItem>
+  ) {
+    if (targetIds.length === 0) return;
+    const prevSnapshots = items
+      .filter((i) => targetIds.includes(i.id))
+      .map((i) => ({ id: i.id, prev: { ...i } }));
+
+    setItems((prev) =>
+      prev.map((i) =>
+        targetIds.includes(i.id) ? { ...i, ...patchBuilder(i) } : i
+      )
+    );
+
+    const samplePatch = patchBuilder(
+      items.find((i) => i.id === targetIds[0])!
+    );
+    await supabase
+      .from("gtd_items")
+      .update(samplePatch)
+      .in("id", targetIds);
+
+    return async () => {
+      for (const snap of prevSnapshots) {
+        await updateItem(snap.id, {
+          list_id: snap.prev.list_id,
+          context_id: snap.prev.context_id,
+          is_project: snap.prev.is_project,
+          is_my_day: snap.prev.is_my_day,
+          is_important: snap.prev.is_important,
+          status: snap.prev.status,
+          deleted_at: snap.prev.deleted_at,
+        });
+      }
+    };
+  }
+
+  function requestDeleteItems(targetIds: string[]) {
+    const count = targetIds.length;
+    if (count === 0) return;
+    const firstItem = items.find((i) => i.id === targetIds[0]);
+    setConfirmDialog({
+      title:
+        count === 1
+          ? `Excluir "${firstItem?.title ?? "item"}"?`
+          : `Excluir ${count} itens selecionados?`,
+      description:
+        "Os itens serão movidos para a lixeira (soft delete) e você poderá desfazer em seguida.",
+      confirmLabel: count === 1 ? "Excluir item" : `Excluir ${count} itens`,
+      onConfirm: async () => {
+        const now = new Date().toISOString();
+        setItems((prev) => prev.filter((i) => !targetIds.includes(i.id)));
+        if (selectedItemId && targetIds.includes(selectedItemId)) {
+          setSelectedItemId(null);
         }
-      });
-    }
+        setSelectedIds((prev) => prev.filter((id) => !targetIds.includes(id)));
+        await supabase
+          .from("gtd_items")
+          .update({ deleted_at: now })
+          .in("id", targetIds);
+
+        const restoredItems = items.filter((i) => targetIds.includes(i.id));
+        showToast(
+          count === 1
+            ? `"${firstItem?.title ?? "Item"}" excluído`
+            : `${count} itens excluídos`,
+          async () => {
+            await supabase
+              .from("gtd_items")
+              .update({ deleted_at: null })
+              .in("id", targetIds);
+            setItems((prev) => [
+              ...restoredItems.map((i) => ({ ...i, deleted_at: null })),
+              ...prev,
+            ]);
+          }
+        );
+      },
+    });
   }
 
   function showToast(message: string, undo?: () => Promise<void>) {
@@ -398,10 +475,19 @@ export function GtdWorkspace({
 
       if (e.key === "Escape") {
         setSelectedItemId(null);
+        setSelectedIds([]);
+        setConfirmDialog(null);
         setMcpOpen(false);
         setDiagOpen(false);
         setPrefsOpen(false);
         setMobileMenuOpen(false);
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !isTyping) {
+        e.preventDefault();
+        setSelectedItemId(null);
+        setSelectedIds(activeItems.map((i) => i.id));
         return;
       }
 
@@ -420,72 +506,90 @@ export function GtdWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  function getDragTargetIds(): string[] {
+    if (!draggingItemId) return [];
+    if (selectedIds.includes(draggingItemId) && selectedIds.length > 1) {
+      return selectedIds;
+    }
+    return [draggingItemId];
+  }
+
   async function handleDropOnList(list: GtdList) {
-    if (!draggingItemId) return;
-    const item = items.find((i) => i.id === draggingItemId);
+    const targetIds = getDragTargetIds();
     setDraggingItemId(null);
     setDragOverTarget(null);
-    if (!item || item.list_id === list.id) return;
-
-    const prevSnapshot: Partial<GtdItem> = {
-      list_id: item.list_id,
-      is_project: item.is_project,
-      status: item.status,
-    };
+    if (targetIds.length === 0) return;
 
     const patch: Partial<GtdItem> = { list_id: list.id };
-    let note = `Movido para ${list.name}`;
+    let suffix = "";
 
     if (list.slug === "projects") {
       patch.is_project = true;
-      note = `Movido para ${list.name} (marcado como Projeto)`;
+      suffix = " (Projeto)";
     } else if (list.slug === "archive") {
       patch.status = "done";
-      note = `Movido para ${list.name} (concluído)`;
-    } else if (list.slug === "waiting-for" && !item.waiting_for) {
-      setSelectedItemId(item.id);
-      note = `Movido para ${list.name} — informe de quem aguarda`;
+      suffix = " (Concluído)";
+    } else if (list.slug === "waiting-for" && targetIds.length === 1) {
+      const single = items.find((i) => i.id === targetIds[0]);
+      if (single && !single.waiting_for) setSelectedItemId(single.id);
     }
 
-    await updateItem(item.id, patch);
-    showToast(note, async () => {
-      await updateItem(item.id, prevSnapshot);
-    });
+    const undoFn = await bulkUpdateItems(targetIds, () => patch);
+    setSelectedIds([]);
+    const label =
+      targetIds.length === 1
+        ? `Movido para ${list.name}${suffix}`
+        : `${targetIds.length} itens movidos para ${list.name}${suffix}`;
+    showToast(label, undoFn);
   }
 
   async function handleDropOnSmartView(view: "my_day" | "important") {
-    if (!draggingItemId) return;
-    const item = items.find((i) => i.id === draggingItemId);
+    const targetIds = getDragTargetIds();
     setDraggingItemId(null);
     setDragOverTarget(null);
-    if (!item) return;
+    if (targetIds.length === 0) return;
 
     if (view === "my_day") {
-      const prev = item.is_my_day;
-      await updateItem(item.id, { is_my_day: true });
-      showToast("Adicionado a ☀️ Meu Dia", async () => {
-        await updateItem(item.id, { is_my_day: prev });
-      });
+      const undoFn = await bulkUpdateItems(targetIds, () => ({
+        is_my_day: true,
+      }));
+      setSelectedIds([]);
+      showToast(
+        targetIds.length === 1
+          ? "Adicionado a ☀️ Meu Dia"
+          : `${targetIds.length} itens adicionados a ☀️ Meu Dia`,
+        undoFn
+      );
     } else {
-      const prev = item.is_important;
-      await updateItem(item.id, { is_important: true });
-      showToast("Marcado como ⭐ Importante", async () => {
-        await updateItem(item.id, { is_important: prev });
-      });
+      const undoFn = await bulkUpdateItems(targetIds, () => ({
+        is_important: true,
+      }));
+      setSelectedIds([]);
+      showToast(
+        targetIds.length === 1
+          ? "Marcado como ⭐ Importante"
+          : `${targetIds.length} itens marcados como ⭐ Importante`,
+        undoFn
+      );
     }
   }
 
   async function handleDropOnContext(ctx: GtdContext) {
-    if (!draggingItemId) return;
-    const item = items.find((i) => i.id === draggingItemId);
+    const targetIds = getDragTargetIds();
     setDraggingItemId(null);
     setDragOverTarget(null);
-    if (!item) return;
-    const prevContextId = item.context_id;
-    await updateItem(item.id, { context_id: ctx.id });
-    showToast(`Contexto atualizado para ${ctx.name}`, async () => {
-      await updateItem(item.id, { context_id: prevContextId });
-    });
+    if (targetIds.length === 0) return;
+
+    const undoFn = await bulkUpdateItems(targetIds, () => ({
+      context_id: ctx.id,
+    }));
+    setSelectedIds([]);
+    showToast(
+      targetIds.length === 1
+        ? `Contexto atualizado para ${ctx.name}`
+        : `Contexto ${ctx.name} aplicado a ${targetIds.length} itens`,
+      undoFn
+    );
   }
 
   async function handleCreateList(e: React.FormEvent) {
@@ -525,17 +629,39 @@ export function GtdWorkspace({
     }
   }
 
-  async function handleDeleteList(list: GtdList) {
+  function handleDeleteList(list: GtdList) {
     if (list.is_inbox) return;
-    const { error } = await supabase.from("gtd_lists").delete().eq("id", list.id);
-    if (!error) {
-      const remaining = lists.filter((l) => l.id !== list.id);
-      setLists(remaining);
-      setItems((prev) => prev.filter((i) => i.list_id !== list.id));
-      if (activeListId === list.id) {
-        setActiveListId(remaining[0]?.id ?? "");
-      }
-    }
+    setConfirmDialog({
+      title: `Excluir a lista "${list.name}"?`,
+      description:
+        "A lista será removida (soft delete) e você poderá desfazer logo em seguida.",
+      confirmLabel: "Excluir lista",
+      onConfirm: async () => {
+        const now = new Date().toISOString();
+        const { error } = await supabase
+          .from("gtd_lists")
+          .update({ deleted_at: now })
+          .eq("id", list.id);
+        if (!error) {
+          const remaining = lists.filter((l) => l.id !== list.id);
+          setLists(remaining);
+          if (activeListId === list.id) {
+            setActiveListId(remaining[0]?.id ?? "");
+          }
+          showToast(`Lista "${list.name}" excluída`, async () => {
+            await supabase
+              .from("gtd_lists")
+              .update({ deleted_at: null })
+              .eq("id", list.id);
+            setLists((prev) =>
+              [...prev, { ...list, deleted_at: null }].sort(
+                (a, b) => a.position - b.position
+              )
+            );
+          });
+        }
+      },
+    });
   }
 
   async function handleCreateContext(e: React.FormEvent) {
@@ -597,11 +723,41 @@ export function GtdWorkspace({
     month: "long",
   });
 
+  function handleCardClick(e: React.MouseEvent, item: GtdItem) {
+    if (e.ctrlKey || e.metaKey) {
+      setSelectedItemId(null);
+      setLastClickedId(item.id);
+      setSelectedIds((prev) =>
+        prev.includes(item.id)
+          ? prev.filter((id) => id !== item.id)
+          : [...prev, item.id]
+      );
+      return;
+    }
+
+    if (e.shiftKey && lastClickedId) {
+      const ids = activeItems.map((i) => i.id);
+      const start = ids.indexOf(lastClickedId);
+      const end = ids.indexOf(item.id);
+      if (start !== -1 && end !== -1) {
+        const [from, to] = start < end ? [start, end] : [end, start];
+        setSelectedItemId(null);
+        setSelectedIds(ids.slice(from, to + 1));
+        return;
+      }
+    }
+
+    setSelectedIds([]);
+    setLastClickedId(item.id);
+    setSelectedItemId(item.id);
+  }
+
   function renderItemCard(item: GtdItem) {
     const ctx = contexts.find((c) => c.id === item.context_id);
     const isDone = item.status === "done";
     const isCanceled = item.status === "canceled";
     const isSelected = selectedItemId === item.id;
+    const isMultiSelected = selectedIds.includes(item.id);
     const steps = item.steps ?? [];
     const doneSteps = steps.filter((s) => s.done).length;
 
@@ -618,11 +774,13 @@ export function GtdWorkspace({
           setDraggingItemId(null);
           setDragOverTarget(null);
         }}
-        onClick={() => setSelectedItemId(item.id)}
+        onClick={(e) => handleCardClick(e, item)}
         className={`group bg-white rounded-xl border px-3 sm:px-4 py-3 flex items-start gap-2.5 sm:gap-3 transition cursor-grab active:cursor-grabbing ${
           draggingItemId === item.id ? "opacity-50" : ""
         } ${
-          isSelected
+          isMultiSelected
+            ? "border-[#2564cf] bg-[#eff4ff]/60 ring-2 ring-[#2564cf]/30"
+            : isSelected
             ? "border-[#2564cf] ring-1 ring-[#2564cf]/30"
             : "border-slate-200/80 hover:border-slate-300 hover:shadow-xs"
         }`}
@@ -1214,6 +1372,118 @@ export function GtdWorkspace({
             )}
           </form>
 
+          {selectedIds.length > 0 && (
+            <div className="bg-[#eff4ff] border border-[#2564cf]/30 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#1d52ad]">
+                <CheckSquare className="w-4 h-4" />
+                <span>
+                  {selectedIds.length}{" "}
+                  {selectedIds.length === 1
+                    ? "item selecionado"
+                    : "itens selecionados"}
+                </span>
+                <span className="hidden sm:inline font-normal text-slate-500">
+                  (arraste para uma lista ou use os atalhos)
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  aria-label="Mover selecionados para lista"
+                  defaultValue=""
+                  onChange={async (e) => {
+                    const list = lists.find((l) => l.id === e.target.value);
+                    e.target.value = "";
+                    if (!list) return;
+                    const patch: Partial<GtdItem> = { list_id: list.id };
+                    if (list.slug === "projects") patch.is_project = true;
+                    if (list.slug === "archive") patch.status = "done";
+                    const undoFn = await bulkUpdateItems(
+                      selectedIds,
+                      () => patch
+                    );
+                    showToast(
+                      `${selectedIds.length} itens movidos para ${list.name}`,
+                      undoFn
+                    );
+                    setSelectedIds([]);
+                  }}
+                  className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg"
+                >
+                  <option value="" disabled>
+                    Mover para lista...
+                  </option>
+                  {lists.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Atribuir contexto aos selecionados"
+                  defaultValue=""
+                  onChange={async (e) => {
+                    const ctx = contexts.find((c) => c.id === e.target.value);
+                    e.target.value = "";
+                    if (!ctx) return;
+                    const undoFn = await bulkUpdateItems(selectedIds, () => ({
+                      context_id: ctx.id,
+                    }));
+                    showToast(
+                      `Contexto ${ctx.name} aplicado a ${selectedIds.length} itens`,
+                      undoFn
+                    );
+                    setSelectedIds([]);
+                  }}
+                  className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg"
+                >
+                  <option value="" disabled>
+                    @Contexto...
+                  </option>
+                  {contexts.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const undoFn = await bulkUpdateItems(selectedIds, () => ({
+                      status: "done",
+                    }));
+                    showToast(
+                      `${selectedIds.length} itens concluídos`,
+                      undoFn
+                    );
+                    setSelectedIds([]);
+                  }}
+                  className="px-2.5 py-1 bg-[#2564cf] text-white text-xs font-medium rounded-lg hover:bg-[#1d52ad] cursor-pointer"
+                >
+                  ✓ Concluir
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => requestDeleteItems(selectedIds)}
+                  className="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 text-xs font-medium rounded-lg hover:bg-rose-100 cursor-pointer"
+                >
+                  Excluir
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="px-2 py-1 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
+                >
+                  Limpar
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeItems.length === 0 && completedItems.length === 0 ? (
             <div className="text-center py-14 text-slate-400">
               <p className="text-sm font-medium text-slate-500">
@@ -1229,8 +1499,9 @@ export function GtdWorkspace({
               <div className="space-y-1.5">{activeItems.map(renderItemCard)}</div>
               {activeItems.length > 0 && (
                 <p className="text-[11px] text-slate-400 hidden sm:block px-1">
-                  Dica: clique para esclarecer ou arraste qualquer item para{" "}
-                  <strong>Projetos</strong>, <strong>Próximas Ações</strong>,{" "}
+                  Dica: clique para esclarecer, use{" "}
+                  <strong>Ctrl+Clique</strong> (ou <strong>Shift</strong>) para
+                  selecionar vários, e arraste para <strong>Projetos</strong>,{" "}
                   <strong>Meu Dia</strong> ou um <strong>@contexto</strong>.
                 </p>
               )}
@@ -1597,7 +1868,7 @@ export function GtdWorkspace({
           <div className="p-4 border-t border-slate-100 flex justify-between items-center">
             <button
               type="button"
-              onClick={() => deleteItem(selectedItem.id)}
+              onClick={() => requestDeleteItems([selectedItem.id])}
               className="px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg flex items-center gap-1.5 cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -1637,6 +1908,50 @@ export function GtdWorkspace({
         preferences={preferences}
         onSave={handleSavePreferences}
       />
+
+      {confirmDialog && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            className="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-sm w-full p-6 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  {confirmDialog.title}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {confirmDialog.description}
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const fn = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  await fn();
+                }}
+                className="px-3.5 py-2 text-xs font-medium bg-rose-600 hover:bg-rose-700 text-white rounded-lg cursor-pointer"
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

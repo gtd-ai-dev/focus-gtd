@@ -17,6 +17,7 @@ export interface GtdList {
   position: number;
   is_inbox: boolean;
   is_system: boolean;
+  deleted_at: string | null;
   created_at: string;
 }
 
@@ -46,6 +47,7 @@ export interface GtdItem {
   steps: GtdStep[];
   recurrence: string | null;
   source: string;
+  deleted_at: string | null;
   created_at: string;
   updated_at: string;
 }

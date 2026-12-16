@@ -27,6 +27,7 @@ export default async function HomePage() {
         .from("gtd_lists")
         .select("*")
         .eq("user_id", user.id)
+        .is("deleted_at", null)
         .order("position", { ascending: true }),
       supabase
         .from("gtd_contexts")
@@ -37,6 +38,7 @@ export default async function HomePage() {
         .from("gtd_items")
         .select("*")
         .eq("user_id", user.id)
+        .is("deleted_at", null)
         .order("created_at", { ascending: false }),
       supabase
         .from("user_gtd_preferences")
