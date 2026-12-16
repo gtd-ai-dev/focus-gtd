@@ -11,6 +11,7 @@ import {
   listItems,
 } from "@/lib/gtd-service";
 import { diagnoseGtdItem } from "@/lib/gtd-diagnostic";
+import { getRequestOrigin } from "@/lib/oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -179,13 +180,20 @@ async function handleMcp(request: Request): Promise<Response> {
     request.headers.get("authorization")
   );
   if (!userId) {
+    const origin = getRequestOrigin(request);
     return withCors(
       new Response(
         JSON.stringify({
           error:
-            "Unauthorized: forneça Authorization: Bearer <SEU_TOKEN_MCP> gerado no FocusGTD.",
+            "Unauthorized: autentique via OAuth 2.1 ou forneça Authorization: Bearer <SEU_TOKEN_MCP>.",
         }),
-        { status: 401, headers: { "Content-Type": "application/json" } }
+        {
+          status: 401,
+          headers: {
+            "Content-Type": "application/json",
+            "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+          },
+        }
       )
     );
   }
