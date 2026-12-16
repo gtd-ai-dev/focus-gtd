@@ -104,11 +104,12 @@ export function McpModal({
   );
 
   const chatgptInstructions = `1. No ChatGPT, acesse Plugins → Adicionar → "Adicionar servidor MCP personalizado".
-2. URL do servidor MCP:
+2. Nome: FocusGTD
+3. URL do servidor:
    ${mcpUrl}
-3. Autenticação: Bearer Token / Cabeçalho Authorization:
-   Bearer ${displayToken}
-4. Prompt pronto para capturar seus e-mails direto na Inbox do FocusGTD:
+4. Autenticação: deixe selecionado "OAuth" (o FocusGTD suporta descoberta automática OAuth 2.1 + PKCE!).
+5. Marque "Entendo e quero continuar" → "Criar como plugin" e clique em "Autorizar acesso" na tela do FocusGTD.
+6. Prompt pronto para capturar seus e-mails direto na Inbox:
    "Leia meus e-mails não lidos no Gmail/Outlook, identifique pendências e use a ferramenta capturar_item do FocusGTD para salvar cada uma na minha Inbox."`;
 
   const copilotInstructions = `1. No Microsoft Copilot Studio / Copilot Web, vá em Ações (Tools) → Adicionar conector MCP (Streamable HTTP).

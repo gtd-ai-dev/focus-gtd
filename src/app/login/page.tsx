@@ -28,7 +28,11 @@ export default function LoginPage() {
           password,
         });
         if (signInError) throw signInError;
-        router.push("/");
+        const nextUrl =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("next") || "/"
+            : "/";
+        router.push(nextUrl);
         router.refresh();
       } else {
         const { data, error: signUpError } = await supabase.auth.signUp({
@@ -37,7 +41,11 @@ export default function LoginPage() {
         });
         if (signUpError) throw signUpError;
         if (data.session) {
-          router.push("/");
+          const nextUrl =
+            typeof window !== "undefined"
+              ? new URLSearchParams(window.location.search).get("next") || "/"
+              : "/";
+          router.push(nextUrl);
           router.refresh();
         } else {
           setMessage(

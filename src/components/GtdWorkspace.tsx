@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -78,6 +78,9 @@ export function GtdWorkspace({
 }: GtdWorkspaceProps) {
   const router = useRouter();
   const supabase = useMemo(() => createClient(), []);
+  const debounceTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>(
+    {}
+  );
 
   const [lists, setLists] = useState<GtdList[]>(initialLists);
   const [contexts, setContexts] = useState<GtdContext[]>(initialContexts);
@@ -182,10 +185,27 @@ export function GtdWorkspace({
       .eq("id", item.id);
   }
 
-  async function updateItem(itemId: string, patch: Partial<GtdItem>) {
+  async function updateItem(
+    itemId: string,
+    patch: Partial<GtdItem>,
+    debounceMs = 0
+  ) {
     setItems((prev) =>
       prev.map((i) => (i.id === itemId ? { ...i, ...patch } : i))
     );
+
+    const key = `${itemId}:${Object.keys(patch).sort().join(",")}`;
+    if (debounceTimers.current[key]) {
+      clearTimeout(debounceTimers.current[key]);
+    }
+
+    if (debounceMs > 0) {
+      debounceTimers.current[key] = setTimeout(() => {
+        supabase.from("gtd_items").update(patch).eq("id", itemId);
+      }, debounceMs);
+      return;
+    }
+
     await supabase.from("gtd_items").update(patch).eq("id", itemId);
   }
 
@@ -501,6 +521,7 @@ export function GtdWorkspace({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
+              aria-label="Abrir menu de listas"
               className="md:hidden p-2 rounded-lg hover:bg-slate-100 text-slate-600"
             >
               <Menu className="w-5 h-5" />
@@ -609,6 +630,7 @@ export function GtdWorkspace({
                   >
                     <button
                       type="button"
+                      aria-label={isDone ? "Marcar como pendente" : "Concluir item"}
                       onClick={(e) => {
                         e.stopPropagation();
                         toggleDone(item);
@@ -686,6 +708,7 @@ export function GtdWorkspace({
             </span>
             <button
               type="button"
+              aria-label="Fechar painel de detalhes"
               onClick={() => setSelectedItemId(null)}
               className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
             >
@@ -702,7 +725,7 @@ export function GtdWorkspace({
                 type="text"
                 value={selectedItem.title}
                 onChange={(e) =>
-                  updateItem(selectedItem.id, { title: e.target.value })
+                  updateItem(selectedItem.id, { title: e.target.value }, 450)
                 }
                 className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
               />
@@ -716,7 +739,7 @@ export function GtdWorkspace({
                 type="text"
                 value={selectedItem.next_action}
                 onChange={(e) =>
-                  updateItem(selectedItem.id, { next_action: e.target.value })
+                  updateItem(selectedItem.id, { next_action: e.target.value }, 450)
                 }
                 placeholder="Ex: Ligar para clínica X e agendar..."
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0f7b0f]/30"
@@ -795,9 +818,11 @@ export function GtdWorkspace({
                   type="text"
                   value={selectedItem.waiting_for ?? ""}
                   onChange={(e) =>
-                    updateItem(selectedItem.id, {
-                      waiting_for: e.target.value || null,
-                    })
+                    updateItem(
+                      selectedItem.id,
+                      { waiting_for: e.target.value || null },
+                      450
+                    )
                   }
                   placeholder="Nome / Área"
                   className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg"
@@ -825,7 +850,7 @@ export function GtdWorkspace({
                 rows={4}
                 value={selectedItem.notes}
                 onChange={(e) =>
-                  updateItem(selectedItem.id, { notes: e.target.value })
+                  updateItem(selectedItem.id, { notes: e.target.value }, 450)
                 }
                 placeholder="Detalhes, links, contexto adicional..."
                 className="w-full p-3 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
