@@ -22,7 +22,13 @@ export function McpModal({
   const [rawToken, setRawToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [activeClient, setActiveClient] = useState<
-    "chatgpt" | "claude-code" | "claude" | "gemini" | "copilot" | "universal"
+    | "chatgpt"
+    | "claude-code"
+    | "claude"
+    | "gemini"
+    | "copilot"
+    | "muse-google"
+    | "universal"
   >("chatgpt");
 
   if (!open) return null;
@@ -68,6 +74,18 @@ export function McpModal({
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
   }
+
+  const museGoogleInstructions = `1. Meta Muse (Web / WhatsApp) — Conector OpenAPI:
+   No chat do Muse, envie:
+   "Crie um conector personalizado usando a especificação ${baseUrl}/api/openapi.json com Authorization: Bearer ${displayToken}. Todos os dias às 7h, leia meus e-mails pendentes e use captureGtdItem para registrar na minha Inbox do FocusGTD."
+
+2. Meta Muse Code (Terminal):
+   Adicione em ~/.config/muse/settings.json usando type: "streamable-http" e url: "${mcpUrl}".
+
+3. Google Workspace Studio / Gemini Agent / A2A:
+   - Webhook/REST: POST ${baseUrl}/api/gtd/capture (Header Authorization: Bearer ${displayToken})
+   - OpenAPI Spec: ${baseUrl}/api/openapi.json
+   - Google A2A Agent Card: ${baseUrl}/.well-known/agent.json`;
 
   const claudeCodeSnippet = `claude mcp add --transport http focusgtd ${mcpUrl} --header "Authorization: Bearer ${displayToken}"`;
 
@@ -282,6 +300,7 @@ export function McpModal({
                   { id: "claude", label: "Claude Desktop" },
                   { id: "gemini", label: "Gemini / Antigravity" },
                   { id: "copilot", label: "Copilot Web" },
+                  { id: "muse-google", label: "Meta Muse / Google" },
                   { id: "universal", label: "Cursor / DeepSeek / JSON" },
                 ] as const
               ).map((tab) => (
@@ -312,6 +331,8 @@ export function McpModal({
                   ? geminiSnippet
                   : activeClient === "copilot"
                   ? copilotInstructions
+                  : activeClient === "muse-google"
+                  ? museGoogleInstructions
                   : universalSnippet}
               </pre>
               <button
@@ -329,6 +350,8 @@ export function McpModal({
                       ? geminiSnippet
                       : activeClient === "copilot"
                       ? copilotInstructions
+                      : activeClient === "muse-google"
+                      ? museGoogleInstructions
                       : universalSnippet
                   )
                 }
