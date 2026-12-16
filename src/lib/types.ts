@@ -1,5 +1,11 @@
-export type ItemStatus = "pending" | "in_progress" | "paused" | "done";
+export type ItemStatus = "pending" | "in_progress" | "paused" | "done" | "canceled";
 export type WorkflowStyle = "simple" | "balanced" | "strict";
+
+export interface GtdStep {
+  id: string;
+  title: string;
+  done: boolean;
+}
 
 export interface GtdList {
   id: string;
@@ -35,6 +41,10 @@ export interface GtdItem {
   due_date: string | null;
   waiting_for: string | null;
   is_project: boolean;
+  is_important: boolean;
+  is_my_day: boolean;
+  steps: GtdStep[];
+  recurrence: string | null;
   source: string;
   created_at: string;
   updated_at: string;

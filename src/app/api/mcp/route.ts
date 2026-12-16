@@ -72,6 +72,14 @@ function buildMcpServerForUser(userId: string) {
         .string()
         .optional()
         .describe("Prazo no formato YYYY-MM-DD (opcional)"),
+      isImportant: z
+        .boolean()
+        .optional()
+        .describe("Marcar como Importante (estrela)"),
+      isMyDay: z
+        .boolean()
+        .optional()
+        .describe("Adicionar ao Meu Dia (foco de hoje)"),
     },
     async (args) => {
       const created = await captureItem(admin, userId, {
@@ -94,7 +102,7 @@ function buildMcpServerForUser(userId: string) {
         .describe("Slug ou nome da lista (ex: inbox, next-actions, projects)"),
       contextNameOrId: z.string().optional().describe("Nome do @contexto"),
       status: z
-        .enum(["pending", "in_progress", "paused", "done"])
+        .enum(["pending", "in_progress", "paused", "done", "canceled"])
         .optional()
         .describe("Status do item"),
     },
@@ -129,6 +137,29 @@ function buildMcpServerForUser(userId: string) {
         .boolean()
         .optional()
         .describe("True se exigir 2 ou mais ações"),
+      isImportant: z
+        .boolean()
+        .optional()
+        .describe("Marcar/desmarcar como Importante"),
+      isMyDay: z
+        .boolean()
+        .optional()
+        .describe("Adicionar/remover de Meu Dia"),
+      steps: z
+        .array(
+          z.object({
+            id: z.string(),
+            title: z.string(),
+            done: z.boolean(),
+          })
+        )
+        .optional()
+        .describe("Subtarefas/etapas do item"),
+      recurrence: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("Recorrência: daily, weekly, monthly ou null"),
       waitingFor: z
         .string()
         .nullable()
@@ -141,7 +172,7 @@ function buildMcpServerForUser(userId: string) {
         .describe("Data limite YYYY-MM-DD ou null"),
       notes: z.string().optional().describe("Anotações adicionais"),
       status: z
-        .enum(["pending", "in_progress", "paused", "done"])
+        .enum(["pending", "in_progress", "paused", "done", "canceled"])
         .optional(),
     },
     async (args) => {
