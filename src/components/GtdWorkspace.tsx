@@ -129,6 +129,9 @@ export function GtdWorkspace({
   const [searchQuery, setSearchQuery] = useState("");
   const [completedOpen, setCompletedOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Quick capture & steps
   const [quickTitle, setQuickTitle] = useState("");
@@ -339,6 +342,62 @@ export function GtdWorkspace({
     await supabase.from("gtd_items").delete().eq("id", itemId);
   }
 
+  function showToast(msg: string) {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((curr) => (curr === msg ? null : curr));
+    }, 2800);
+  }
+
+  async function handleDropOnList(list: GtdList) {
+    if (!draggingItemId) return;
+    const item = items.find((i) => i.id === draggingItemId);
+    setDraggingItemId(null);
+    setDragOverTarget(null);
+    if (!item || item.list_id === list.id) return;
+
+    const patch: Partial<GtdItem> = { list_id: list.id };
+    let note = `Movido para ${list.name}`;
+
+    if (list.slug === "projects") {
+      patch.is_project = true;
+      note = `Movido para ${list.name} (marcado como Projeto)`;
+    } else if (list.slug === "archive") {
+      patch.status = "done";
+      note = `Movido para ${list.name} (concluído)`;
+    } else if (list.slug === "waiting-for" && !item.waiting_for) {
+      setSelectedItemId(item.id);
+      note = `Movido para ${list.name} — informe de quem aguarda`;
+    }
+
+    await updateItem(item.id, patch);
+    showToast(note);
+  }
+
+  async function handleDropOnSmartView(view: "my_day" | "important") {
+    if (!draggingItemId) return;
+    const itemId = draggingItemId;
+    setDraggingItemId(null);
+    setDragOverTarget(null);
+
+    if (view === "my_day") {
+      await updateItem(itemId, { is_my_day: true });
+      showToast("Adicionado a ☀️ Meu Dia");
+    } else {
+      await updateItem(itemId, { is_important: true });
+      showToast("Marcado como ⭐ Importante");
+    }
+  }
+
+  async function handleDropOnContext(ctx: GtdContext) {
+    if (!draggingItemId) return;
+    const itemId = draggingItemId;
+    setDraggingItemId(null);
+    setDragOverTarget(null);
+    await updateItem(itemId, { context_id: ctx.id });
+    showToast(`Contexto atualizado para ${ctx.name}`);
+  }
+
   async function handleCreateList(e: React.FormEvent) {
     e.preventDefault();
     const name = newListName.trim();
@@ -459,8 +518,20 @@ export function GtdWorkspace({
     return (
       <div
         key={item.id}
+        draggable
+        onDragStart={(e) => {
+          setDraggingItemId(item.id);
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", item.id);
+        }}
+        onDragEnd={() => {
+          setDraggingItemId(null);
+          setDragOverTarget(null);
+        }}
         onClick={() => setSelectedItemId(item.id)}
-        className={`bg-white rounded-xl border px-4 py-3 flex items-start gap-3 transition cursor-pointer ${
+        className={`bg-white rounded-xl border px-4 py-3 flex items-start gap-3 transition cursor-grab active:cursor-grabbing ${
+          draggingItemId === item.id ? "opacity-50" : ""
+        } ${
           isSelected
             ? "border-[#2564cf] ring-1 ring-[#2564cf]/30"
             : "border-slate-200/80 hover:border-slate-300"
@@ -612,13 +683,24 @@ export function GtdWorkspace({
         <div className="space-y-0.5">
           <button
             type="button"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverTarget("smart:my_day");
+            }}
+            onDragLeave={() => setDragOverTarget(null)}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleDropOnSmartView("my_day");
+            }}
             onClick={() => {
               setSmartView("my_day");
               setActiveContextId(null);
               setMobileMenuOpen(false);
             }}
             className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
-              smartView === "my_day"
+              dragOverTarget === "smart:my_day"
+                ? "ring-2 ring-[#038387] bg-teal-50"
+                : smartView === "my_day"
                 ? "bg-teal-50 text-teal-800 font-medium"
                 : "text-slate-700 hover:bg-slate-100"
             }`}
@@ -636,13 +718,24 @@ export function GtdWorkspace({
 
           <button
             type="button"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOverTarget("smart:important");
+            }}
+            onDragLeave={() => setDragOverTarget(null)}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleDropOnSmartView("important");
+            }}
             onClick={() => {
               setSmartView("important");
               setActiveContextId(null);
               setMobileMenuOpen(false);
             }}
             className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
-              smartView === "important"
+              dragOverTarget === "smart:important"
+                ? "ring-2 ring-rose-500 bg-rose-50"
+                : smartView === "important"
                 ? "bg-rose-50 text-rose-800 font-medium"
                 : "text-slate-700 hover:bg-slate-100"
             }`}
@@ -685,8 +778,19 @@ export function GtdWorkspace({
               return (
                 <div
                   key={list.id}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOverTarget(`list:${list.id}`);
+                  }}
+                  onDragLeave={() => setDragOverTarget(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleDropOnList(list);
+                  }}
                   className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
-                    isActive
+                    dragOverTarget === `list:${list.id}`
+                      ? "ring-2 ring-[#2564cf] bg-[#eff4ff]"
+                      : isActive
                       ? "bg-[#eff4ff] text-[#1d52ad] font-medium"
                       : "text-slate-700 hover:bg-slate-100"
                   }`}
@@ -771,13 +875,24 @@ export function GtdWorkspace({
                 <button
                   key={ctx.id}
                   type="button"
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOverTarget(`ctx:${ctx.id}`);
+                  }}
+                  onDragLeave={() => setDragOverTarget(null)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    handleDropOnContext(ctx);
+                  }}
                   onClick={() => {
                     setSmartView(null);
                     setActiveContextId(selected ? null : ctx.id);
                     setMobileMenuOpen(false);
                   }}
                   className={`px-2.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
-                    selected
+                    dragOverTarget === `ctx:${ctx.id}`
+                      ? "ring-2 ring-[#038387] bg-teal-50 text-teal-800"
+                      : selected
                       ? "bg-[#038387] text-white"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
@@ -1354,6 +1469,12 @@ export function GtdWorkspace({
         preferences={preferences}
         onSave={handleSavePreferences}
       />
+
+      {toastMessage && (
+        <div className="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-lg">
+          {toastMessage}
+        </div>
+      )}
     </div>
   );
 }
