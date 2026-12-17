@@ -9,6 +9,7 @@ interface DiagnosticModalProps {
   onClose: () => void;
   listName: string;
   items: GtdItem[];
+  hasSublist?: (item: GtdItem) => boolean;
   workflowStyle: WorkflowStyle;
   onSelectItem: (item: GtdItem) => void;
 }
@@ -18,6 +19,7 @@ export function DiagnosticModal({
   onClose,
   listName,
   items,
+  hasSublist,
   workflowStyle,
   onSelectItem,
 }: DiagnosticModalProps) {
@@ -26,7 +28,7 @@ export function DiagnosticModal({
   const activeItems = items.filter((i) => i.status !== "done");
   const results = activeItems.map((i) => ({
     item: i,
-    diag: diagnoseGtdItem(i, workflowStyle),
+    diag: diagnoseGtdItem(i, workflowStyle, hasSublist?.(i)),
   }));
 
   const red = results.filter((r) => r.diag.level === "red");

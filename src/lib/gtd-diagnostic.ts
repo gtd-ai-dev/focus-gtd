@@ -37,7 +37,8 @@ function normalize(text: string): string {
 
 export function diagnoseGtdItem(
   item: GtdItem,
-  style: WorkflowStyle = "balanced"
+  style: WorkflowStyle = "balanced",
+  hasSublist?: boolean
 ): DiagnosticResult {
   const text = (item.next_action || item.title).trim();
   const lower = normalize(text);
@@ -96,13 +97,13 @@ export function diagnoseGtdItem(
     };
   }
 
-  if (style === "strict" && !item.context_id) {
+  if (style === "strict" && hasSublist === false) {
     return {
       itemId: item.id,
       originalTitle: item.title,
       level: "yellow",
       guidance:
-        "Ação clara, mas no modo estrito falta atribuir um @contexto (ex.: @computador, @telefone, @rua).",
+        "Ação clara, mas no modo estrito falta organizar em uma sub-lista de Próximas Ações (ex.: Casa, Rua, Computador).",
       suggestedType: "next-actions",
     };
   }
