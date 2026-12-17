@@ -14,6 +14,7 @@ export async function getUserStructure(supabase: SupabaseClient, userId: string)
       .from("gtd_lists")
       .select("*")
       .eq("user_id", userId)
+      .is("deleted_at", null)
       .order("position", { ascending: true }),
     supabase
       .from("gtd_contexts")
@@ -51,6 +52,7 @@ async function resolveListId(
     .from("gtd_lists")
     .select("id, slug, name, is_inbox")
     .eq("user_id", userId)
+    .is("deleted_at", null)
     .order("position", { ascending: true });
 
   if (error) throw error;
@@ -169,6 +171,7 @@ export async function listItems(
     .from("gtd_items")
     .select("*")
     .eq("user_id", userId)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
 
   if (filters.listSlugOrId) {

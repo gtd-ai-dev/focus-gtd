@@ -14,6 +14,7 @@ create table if not exists public.gtd_lists (
   position int not null default 0,
   is_inbox boolean not null default false,
   is_system boolean not null default false,
+  deleted_at timestamptz null,
   created_at timestamptz not null default now(),
   unique (user_id, slug)
 );
@@ -47,6 +48,7 @@ create table if not exists public.gtd_items (
   steps jsonb not null default '[]'::jsonb,
   recurrence text null,
   source text not null default 'web',
+  deleted_at timestamptz null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
