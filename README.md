@@ -43,3 +43,19 @@ npm run dev
 ### 4. Conectar uma IA via MCP
 1. Faça login no app publicado e clique em **Conectar IA (Claude / Gemini / Copilot)** na barra lateral.
 2. Gere um token MCP e copie a configuração pronta para o cliente desejado.
+
+
+## Conta, perfil e e-mails de autenticação
+
+- **Meu perfil** (`/perfil`): nome, telefone (E.164, opcional) e troca de senha (senha atual + nova + confirmação). A senha atual é revalidada e as demais sessões são encerradas.
+- **Esqueci minha senha** (`/esqueci-senha` → e-mail → `/auth/confirm` → `/redefinir-senha`). A resposta é sempre neutra para não revelar quais e-mails existem.
+- **Cadastro** pede nome e, opcionalmente, telefone com seletor de país (padrão BR +55).
+- Rode `supabase/migration_v4_profiles.sql` no SQL Editor (tabela `profiles` com RLS e correções do Security Advisor).
+
+### Checklist de configuração no Supabase (Authentication)
+1. **URL Configuration**: Site URL = URL de produção; Redirect URLs = `https://SEU-DOMINIO/**` e `http://localhost:3000/**`.
+2. **Emails → SMTP Settings**: SMTP próprio (Resend, `smtp.resend.com`, porta 465, usuário `resend`, senha = API key). Exige domínio verificado no Resend.
+3. **Emails → Templates**: gere com `node supabase/email-templates/build.mjs` e cole cada `.html` (assuntos em `subjects.json`).
+4. **Sign In / Providers**: ativar *Confirm email*; senha mínima 8 com letras e números.
+5. **Attack Protection**: CAPTCHA = Cloudflare Turnstile (a *secret key* fica só no Supabase). O app envia o token como `captchaToken`.
+6. Nunca commitar chaves: `.env*` e `_privado/` estão no `.gitignore`.
