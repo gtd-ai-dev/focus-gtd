@@ -1,9 +1,32 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Script from "next/script";
 import { createClient } from "@/lib/supabase/client";
 import { CheckCircle2, Sparkles, Lock, Mail, ArrowRight } from "lucide-react";
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: {
+          sitekey: string;
+          theme?: "light" | "dark" | "auto";
+          language?: string;
+          callback?: (token: string) => void;
+          "expired-callback"?: () => void;
+          "error-callback"?: () => void;
+        }
+      ) => string;
+      reset: (widgetId?: string) => void;
+      remove: (widgetId?: string) => void;
+    };
+  }
+}
+
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || "";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -13,6 +36,63 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [scriptLoaded, setScriptLoaded] = useState(false);
+
+  const turnstileRef = useRef<HTMLDivElement | null>(null);
+  const widgetIdRef = useRef<string | null>(null);
+
+  const resetTurnstile = useCallback(() => {
+    setTurnstileToken(null);
+    if (typeof window !== "undefined" && window.turnstile && widgetIdRef.current) {
+      window.turnstile.reset(widgetIdRef.current);
+    }
+  }, []);
+
+  const renderTurnstile = useCallback(() => {
+    if (
+      !TURNSTILE_SITE_KEY ||
+      typeof window === "undefined" ||
+      !window.turnstile ||
+      !turnstileRef.current
+    ) {
+      return;
+    }
+
+    if (widgetIdRef.current) {
+      window.turnstile.remove(widgetIdRef.current);
+      widgetIdRef.current = null;
+    }
+
+    widgetIdRef.current = window.turnstile.render(turnstileRef.current, {
+      sitekey: TURNSTILE_SITE_KEY,
+      theme: "light",
+      language: "pt-br",
+      callback: (token: string) => {
+        setTurnstileToken(token);
+        setError(null);
+      },
+      "expired-callback": () => {
+        setTurnstileToken(null);
+      },
+      "error-callback": () => {
+        setTurnstileToken(null);
+        setError("Falha na verificação de segurança. Recarregue o desafio.");
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    if (scriptLoaded || (typeof window !== "undefined" && window.turnstile)) {
+      renderTurnstile();
+    }
+    return () => {
+      if (typeof window !== "undefined" && window.turnstile && widgetIdRef.current) {
+        window.turnstile.remove(widgetIdRef.current);
+        widgetIdRef.current = null;
+      }
+    };
+  }, [scriptLoaded, renderTurnstile]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -21,13 +101,36 @@ export default function LoginPage() {
     setMessage(null);
 
     try {
+      if (TURNSTILE_SITE_KEY) {
+        if (!turnstileToken) {
+          throw new Error("Complete a verificação de segurança (Cloudflare Turnstile).");
+        }
+
+        const verifyRes = await fetch("/api/auth/verify-turnstile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: turnstileToken }),
+        });
+
+        const verifyData = (await verifyRes.json()) as { ok?: boolean; error?: string };
+        if (!verifyRes.ok || !verifyData.ok) {
+          resetTurnstile();
+          throw new Error(
+            verifyData.error || "Verificação anti-bot falhou. Tente novamente."
+          );
+        }
+      }
+
       const supabase = createClient();
       if (mode === "login") {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email,
           password,
         });
-        if (signInError) throw signInError;
+        if (signInError) {
+          resetTurnstile();
+          throw signInError;
+        }
         const nextUrl =
           typeof window !== "undefined"
             ? new URLSearchParams(window.location.search).get("next") || "/"
@@ -39,7 +142,10 @@ export default function LoginPage() {
           email,
           password,
         });
-        if (signUpError) throw signUpError;
+        if (signUpError) {
+          resetTurnstile();
+          throw signUpError;
+        }
         if (data.session) {
           const nextUrl =
             typeof window !== "undefined"
@@ -52,6 +158,7 @@ export default function LoginPage() {
             "Conta criada! Verifique seu e-mail para confirmar o cadastro ou faça login."
           );
           setMode("login");
+          resetTurnstile();
         }
       }
     } catch (err) {
@@ -65,6 +172,13 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#eef4ff] via-[#f5f6f8] to-[#eef9f5] p-4">
+      {TURNSTILE_SITE_KEY && (
+        <Script
+          src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"
+          strategy="afterInteractive"
+          onLoad={() => setScriptLoaded(true)}
+        />
+      )}
       <div className="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200/80 p-6 sm:p-8">
         <div className="flex items-center gap-3 mb-6">
           <div className="w-10 h-10 rounded-xl bg-[#2564cf] text-white flex items-center justify-center shadow-sm">
@@ -157,10 +271,16 @@ export default function LoginPage() {
             </div>
           )}
 
+          {TURNSTILE_SITE_KEY && (
+            <div className="flex justify-center items-center min-h-[65px]">
+              <div ref={turnstileRef} />
+            </div>
+          )}
+
           <button
             type="submit"
-            disabled={loading}
-            className="w-full py-2.5 px-4 bg-[#2564cf] hover:bg-[#1d52ad] disabled:opacity-60 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition cursor-pointer"
+            disabled={loading || (Boolean(TURNSTILE_SITE_KEY) && !turnstileToken)}
+            className="w-full py-2.5 px-4 bg-[#2564cf] hover:bg-[#1d52ad] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition cursor-pointer"
           >
             {loading
               ? "Processando..."
