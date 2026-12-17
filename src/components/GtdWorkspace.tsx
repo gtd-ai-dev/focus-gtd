@@ -47,6 +47,7 @@ import {
   Undo2,
   AlertTriangle,
   CheckSquare,
+  Download,
 } from "lucide-react";
 
 interface GtdWorkspaceProps {
@@ -119,7 +120,15 @@ function ListIcon({ icon, color }: { icon: string; color: string }) {
 function addDaysIso(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
 export function GtdWorkspace({
@@ -158,6 +167,10 @@ export function GtdWorkspace({
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isIosSafari, setIsIosSafari] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captureInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -467,6 +480,42 @@ export function GtdWorkspace({
     await undoFn();
   }
 
+  useEffect(() => {
+    const standalone =
+      window.matchMedia("(display-mode: standalone)").matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    setIsStandalone(standalone);
+
+    const ua = window.navigator.userAgent.toLowerCase();
+    const isIos = /iphone|ipad|ipod/.test(ua);
+    const isSafari = /safari/.test(ua) && !/crios|fxios|edgios/.test(ua);
+    setIsIosSafari(isIos && isSafari && !standalone);
+
+    function onBeforeInstallPrompt(e: Event) {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    }
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    return () =>
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+  }, []);
+
+  async function handleInstallApp() {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const { outcome } = await installPrompt.userChoice;
+      if (outcome === "accepted") {
+        setInstallPrompt(null);
+        showToast("FocusGTD instalado no seu dispositivo!");
+      }
+      return;
+    }
+    if (isIosSafari) {
+      showToast(
+        "No iPhone/iPad: toque em Compartilhar (↑) e depois em 'Adicionar à Tela de Início'"
+      );
+    }
+  }
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -1239,6 +1288,16 @@ export function GtdWorkspace({
           <SlidersHorizontal className="w-4 h-4" />
           Customizar Fluxo GTD
         </button>
+        {!isStandalone && (installPrompt || isIosSafari) && (
+          <button
+            type="button"
+            onClick={handleInstallApp}
+            className="w-full px-3 py-2 rounded-lg text-xs font-medium bg-emerald-50 hover:bg-emerald-100 text-emerald-800 flex items-center gap-2 transition cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-emerald-600" />
+            Instalar App (Celular/PC)
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1279,9 +1338,11 @@ export function GtdWorkspace({
               >
                 {headerTitle}
               </h1>
-              <p className="text-xs text-slate-400 capitalize">
+              <p className="text-xs text-slate-400">
                 {smartView === "my_day"
-                  ? `${todayFormatted} · ${activeItems.length} itens`
+                  ? `${todayFormatted} · ${activeItems.length} ${
+                      activeItems.length === 1 ? "item" : "itens"
+                    }`
                   : `${activeItems.length} ${
                       activeItems.length === 1 ? "item ativo" : "itens ativos"
                     }`}
