@@ -14,6 +14,7 @@ import type {
   UserGtdPreferences,
 } from "@/lib/types";
 import { McpModal } from "./McpModal";
+import { AuthorCredit } from "./AuthorCredit";
 import { DiagnosticModal } from "./DiagnosticModal";
 import { PreferencesModal } from "./PreferencesModal";
 import {
@@ -1306,6 +1307,7 @@ export function GtdWorkspace({
             Instalar App (Celular/PC)
           </button>
         )}
+        <AuthorCredit className="pt-2" />
       </div>
     </div>
   );

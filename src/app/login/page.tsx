@@ -16,6 +16,7 @@ import {
 } from "@/lib/phone";
 import { safeNext } from "@/lib/safe-redirect";
 import { translateAuthError } from "@/lib/auth-errors";
+import { AuthorCredit } from "@/components/AuthorCredit";
 
 const URL_ERRORS: Record<string, string> = {
   link_invalido: "Link inválido. Peça um novo e-mail.",
@@ -273,6 +274,17 @@ function LoginForm() {
             Copilot.
           </p>
         </div>
+
+        <div className="mt-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-[11px] leading-relaxed text-amber-900">
+          <strong>Versão piloto, sem garantia de disponibilidade.</strong> Suas
+          tarefas ficam armazenadas em um banco de dados mantido pelo
+          desenvolvedor, que tem acesso técnico a elas. Não registre senhas,
+          dados pessoais sensíveis nem informações confidenciais da sua empresa.
+          Você pode pedir a exclusão da sua conta e dos seus dados a qualquer
+          momento ao desenvolvedor.
+        </div>
+
+        <AuthorCredit className="mt-5" />
       </div>
     </div>
   );
