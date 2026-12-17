@@ -7,7 +7,7 @@ export async function GET(request: Request) {
   const spec = {
     openapi: "3.1.0",
     info: {
-      title: "FocusGTD API",
+      title: "Foco API",
       version: "1.0.0",
       description:
         "API REST GTD customizável para agentes autônomos (Meta Muse, Google Workspace Studio, Copilot e Custom GPTs).",
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
         BearerAuth: {
           type: "http",
           scheme: "bearer",
-          description: "Token MCP/API gerado dentro do FocusGTD (fgtd_...).",
+          description: "Token MCP/API gerado dentro do Foco (fgtd_...).",
         },
       },
     },

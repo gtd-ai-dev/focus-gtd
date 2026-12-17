@@ -38,7 +38,7 @@ function withCors(res: Response): Response {
 function buildMcpServerForUser(userId: string) {
   const admin = createAdminClient();
   const server = new McpServer({
-    name: "focusgtd-mcp",
+    name: "foco-mcp",
     version: "0.1.0",
   });
 

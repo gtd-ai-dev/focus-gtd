@@ -1,4 +1,4 @@
-# FocusGTD — Sistema GTD Customizável + MCP Server
+# Foco — Sistema GTD Customizável + MCP Server
 
 Aplicação web e mobile-first inspirada no estilo Microsoft To Do, baseada na metodologia **GTD (Getting Things Done)** com suporte a customização por usuário e servidor **MCP (Model Context Protocol)** remoto para integração com **Claude Desktop**, **Gemini** e **Copilot Web**.
 

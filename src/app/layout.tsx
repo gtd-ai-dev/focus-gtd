@@ -3,13 +3,13 @@ import { SwRegistrar } from "@/components/SwRegistrar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FocusGTD — Produtividade GTD com IA & MCP",
+  title: "Foco — Produtividade com IA & MCP",
   description:
-    "Sistema GTD customizável estilo Microsoft To Do com servidor MCP integrado para Claude Desktop, Gemini e Copilot Web.",
+    "Gerenciador de tarefas inspirado no método Getting Things Done, estilo lista de tarefas com servidor MCP integrado para Claude Desktop, Gemini e Copilot Web.",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "FocusGTD",
+    title: "Foco",
   },
 };
 

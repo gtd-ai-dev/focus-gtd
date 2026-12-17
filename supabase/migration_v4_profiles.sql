@@ -1,4 +1,4 @@
--- FocusGTD v4 Migration: user profiles (name + optional phone) and security hardening.
+-- Foco v4 Migration: user profiles (name + optional phone) and security hardening.
 -- Idempotent: safe to run more than once.
 
 -- 1) Profiles table -----------------------------------------------------------

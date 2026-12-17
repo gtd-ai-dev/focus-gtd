@@ -4,7 +4,7 @@ import { ProfileForm } from "@/components/ProfileForm";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Meu perfil — FocusGTD" };
+export const metadata = { title: "Meu perfil — Foco" };
 
 export default async function ProfilePage() {
   const supabase = await createClient();

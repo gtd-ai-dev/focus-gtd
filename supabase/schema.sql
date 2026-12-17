@@ -1,4 +1,4 @@
--- FocusGTD Schema (Supabase / PostgreSQL)
+-- Foco Schema (Supabase / PostgreSQL)
 -- Run this in Supabase SQL Editor.
 
 create extension if not exists "pgcrypto";

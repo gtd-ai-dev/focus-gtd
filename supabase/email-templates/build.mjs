@@ -1,4 +1,4 @@
-// Generates the Supabase Auth e-mail templates (pt-BR) with the FocusGTD look.
+// Generates the Supabase Auth e-mail templates (pt-BR) with the Foco look.
 // Run: node supabase/email-templates/build.mjs
 // Then paste each file into Supabase > Authentication > Emails > Templates.
 import { writeFileSync } from "node:fs";
@@ -35,7 +35,7 @@ function layout({ preheader, title, intro, button, link, outro }) {
       <table role="presentation" cellpadding="0" cellspacing="0"><tr>
         <td style="width:40px;height:40px;background:${BLUE};border-radius:10px;text-align:center;vertical-align:middle;color:#ffffff;font-size:22px;font-weight:700;line-height:40px;">&#10003;</td>
         <td style="padding-left:12px;">
-          <div style="font-size:20px;font-weight:700;color:#0f172a;line-height:24px;">FocusGTD</div>
+          <div style="font-size:20px;font-weight:700;color:#0f172a;line-height:24px;">Foco</div>
           <div style="font-size:12px;color:#64748b;line-height:16px;">Sistema GTD customizável + MCP para IAs</div>
         </td>
       </tr></table>
@@ -50,7 +50,7 @@ function layout({ preheader, title, intro, button, link, outro }) {
     </td></tr>
   </table>
   <div style="max-width:480px;padding:16px 8px 0;font-size:11px;line-height:16px;color:#94a3b8;text-align:center;">
-    FocusGTD &middot; Você recebeu este e-mail porque ele foi usado em uma conta FocusGTD.
+    Foco &middot; Você recebeu este e-mail porque ele foi usado em uma conta Foco.
   </div>
 </td></tr>
 </table>
@@ -64,24 +64,24 @@ const confirmLink = (type, next = "") =>
 
 const templates = {
   "confirm-signup": {
-    subject: "Confirme seu e-mail no FocusGTD",
+    subject: "Confirme seu e-mail no Foco",
     html: layout({
       preheader: "Falta só um passo para ativar sua conta GTD.",
       title: "Confirme seu e-mail",
       intro:
-        "Bem-vindo(a) ao FocusGTD! Confirme que este endereço é seu para ativar a conta e receber seu template GTD completo (Inbox, Próximas Ações, Projetos, Aguardando Resposta e Algum Dia/Talvez).",
+        "Bem-vindo(a) ao Foco! Confirme que este endereço é seu para ativar a conta e receber seu template GTD completo (Inbox, Próximas Ações, Projetos, Aguardando Resposta e Algum Dia/Talvez).",
       button: "Confirmar meu e-mail",
       link: confirmLink("signup"),
-      outro: "Se você não criou uma conta no FocusGTD, pode ignorar este e-mail com segurança.",
+      outro: "Se você não criou uma conta no Foco, pode ignorar este e-mail com segurança.",
     }),
   },
   "reset-password": {
-    subject: "Redefinir sua senha do FocusGTD",
+    subject: "Redefinir sua senha do Foco",
     html: layout({
       preheader: "Use o link para criar uma nova senha. Ele vale por 1 hora.",
       title: "Redefinir sua senha",
       intro:
-        "Recebemos um pedido para redefinir a senha da sua conta FocusGTD. Clique no botão abaixo para escolher uma nova senha. O link vale por 1 hora e só pode ser usado uma vez.",
+        "Recebemos um pedido para redefinir a senha da sua conta Foco. Clique no botão abaixo para escolher uma nova senha. O link vale por 1 hora e só pode ser usado uma vez.",
       button: "Criar nova senha",
       link: confirmLink("recovery", "&amp;next=/redefinir-senha"),
       outro:
@@ -89,10 +89,10 @@ const templates = {
     }),
   },
   "magic-link": {
-    subject: "Seu link de acesso ao FocusGTD",
+    subject: "Seu link de acesso ao Foco",
     html: layout({
-      preheader: "Entre no FocusGTD com um clique.",
-      title: "Entrar no FocusGTD",
+      preheader: "Entre no Foco com um clique.",
+      title: "Entrar no Foco",
       intro: "Clique no botão abaixo para entrar na sua conta. O link expira em pouco tempo e só funciona uma vez.",
       button: "Entrar agora",
       link: confirmLink("magiclink"),
@@ -100,30 +100,30 @@ const templates = {
     }),
   },
   "change-email": {
-    subject: "Confirme a alteração de e-mail no FocusGTD",
+    subject: "Confirme a alteração de e-mail no Foco",
     html: layout({
       preheader: "Confirme o novo endereço da sua conta.",
       title: "Confirme seu novo e-mail",
       intro:
-        "Você pediu para trocar o e-mail da conta FocusGTD de {{ .Email }} para {{ .NewEmail }}. Confirme abaixo para concluir a alteração.",
+        "Você pediu para trocar o e-mail da conta Foco de {{ .Email }} para {{ .NewEmail }}. Confirme abaixo para concluir a alteração.",
       button: "Confirmar novo e-mail",
       link: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email_change`,
       outro: "Não foi você? Ignore este e-mail e altere sua senha em Meu perfil.",
     }),
   },
   invite: {
-    subject: "Você foi convidado(a) para o FocusGTD",
+    subject: "Você foi convidado(a) para o Foco",
     html: layout({
       preheader: "Aceite o convite para criar sua conta.",
       title: "Você recebeu um convite",
-      intro: "Você foi convidado(a) para usar o FocusGTD. Aceite o convite para criar sua conta.",
+      intro: "Você foi convidado(a) para usar o Foco. Aceite o convite para criar sua conta.",
       button: "Aceitar convite",
       link: confirmLink("invite"),
       outro: "Se você não esperava este convite, pode ignorar este e-mail.",
     }),
   },
   reauthentication: {
-    subject: "Seu código de confirmação do FocusGTD",
+    subject: "Seu código de confirmação do Foco",
     html: layout({
       preheader: "Código de confirmação de segurança.",
       title: "Código de confirmação",
@@ -134,12 +134,12 @@ const templates = {
     }),
   },
   "password-changed": {
-    subject: "Sua senha do FocusGTD foi alterada",
+    subject: "Sua senha do Foco foi alterada",
     html: layout({
       preheader: "Aviso de segurança: a senha da sua conta mudou.",
       title: "Sua senha foi alterada",
       intro:
-        "A senha da conta FocusGTD associada a {{ .Email }} acabou de ser alterada. Se foi você, não precisa fazer nada.",
+        "A senha da conta Foco associada a {{ .Email }} acabou de ser alterada. Se foi você, não precisa fazer nada.",
       button: "Redefinir senha agora",
       link: "{{ .SiteURL }}/esqueci-senha",
       outro:
@@ -147,12 +147,12 @@ const templates = {
     }),
   },
   "email-changed": {
-    subject: "O e-mail da sua conta FocusGTD foi alterado",
+    subject: "O e-mail da sua conta Foco foi alterado",
     html: layout({
       preheader: "Aviso de segurança: o e-mail da conta mudou.",
       title: "E-mail da conta alterado",
       intro:
-        "O e-mail da sua conta FocusGTD foi alterado de {{ .OldEmail }} para {{ .Email }}. Se foi você, não precisa fazer nada.",
+        "O e-mail da sua conta Foco foi alterado de {{ .OldEmail }} para {{ .Email }}. Se foi você, não precisa fazer nada.",
       button: null,
       link: "",
       outro: "Não reconhece essa alteração? Responda a este e-mail ou entre em contato imediatamente.",
