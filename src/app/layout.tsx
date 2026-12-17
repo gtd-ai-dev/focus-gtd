@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { SwRegistrar } from "@/components/SwRegistrar";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -24,6 +25,7 @@ export default function RootLayout({
   return (
     <html lang="pt-BR">
       <body className="antialiased min-h-screen bg-[#f5f6f8] text-slate-800">
+        <SwRegistrar />
         {children}
       </body>
     </html>
