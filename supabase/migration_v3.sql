@@ -1,4 +1,4 @@
--- FocusGTD v3 Migration: Soft delete (deleted_at) for items and lists
+-- Foco v3 Migration: Soft delete (deleted_at) for items and lists
 
 alter table public.gtd_items
   add column if not exists deleted_at timestamptz null;

@@ -114,7 +114,7 @@ export function ProfileForm({ email, initialName, initialPhone, createdAt }: Pro
     <div className="min-h-screen bg-gradient-to-br from-[#eef4ff] via-[#f5f6f8] to-[#eef9f5] p-4 sm:p-8">
       <div className="max-w-xl mx-auto space-y-5">
         <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
-          <ArrowLeft className="w-4 h-4" /> Voltar para o FocusGTD
+          <ArrowLeft className="w-4 h-4" /> Voltar para o Foco
         </Link>
 
         <section className="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-6">

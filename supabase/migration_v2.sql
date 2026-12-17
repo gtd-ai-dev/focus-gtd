@@ -1,4 +1,4 @@
--- FocusGTD v2 Migration: My Day, Important, Subtask Steps, Recurrence, and Canceled status
+-- Foco v2 Migration: My Day, Important, Subtask Steps, Recurrence, and Canceled status
 
 alter table public.gtd_items
   add column if not exists is_important boolean not null default false,

@@ -77,7 +77,7 @@ export function McpModal({
 
   const museGoogleInstructions = `1. Meta Muse (Web / WhatsApp) — Conector OpenAPI:
    No chat do Muse, envie:
-   "Crie um conector personalizado usando a especificação ${baseUrl}/api/openapi.json com Authorization: Bearer ${displayToken}. Todos os dias às 7h, leia meus e-mails pendentes e use captureGtdItem para registrar na minha Inbox do FocusGTD."
+   "Crie um conector personalizado usando a especificação ${baseUrl}/api/openapi.json com Authorization: Bearer ${displayToken}. Todos os dias às 7h, leia meus e-mails pendentes e use captureGtdItem para registrar na minha Inbox do Foco."
 
 2. Meta Muse Code (Terminal):
    Adicione em ~/.config/muse/settings.json usando type: "streamable-http" e url: "${mcpUrl}".
@@ -87,12 +87,12 @@ export function McpModal({
    - OpenAPI Spec: ${baseUrl}/api/openapi.json
    - Google A2A Agent Card: ${baseUrl}/.well-known/agent.json`;
 
-  const claudeCodeSnippet = `claude mcp add --transport http focusgtd ${mcpUrl} --header "Authorization: Bearer ${displayToken}"`;
+  const claudeCodeSnippet = `claude mcp add --transport http foco ${mcpUrl} --header "Authorization: Bearer ${displayToken}"`;
 
   const universalSnippet = JSON.stringify(
     {
       mcpServers: {
-        focusgtd: {
+        foco: {
           type: "http",
           url: mcpUrl,
           headers: {
@@ -108,7 +108,7 @@ export function McpModal({
   const claudeSnippet = JSON.stringify(
     {
       mcpServers: {
-        focusgtd: {
+        foco: {
           command: "npx",
           args: [
             "-y",
@@ -127,7 +127,7 @@ export function McpModal({
   const geminiSnippet = JSON.stringify(
     {
       mcpServers: {
-        focusgtd: {
+        foco: {
           httpUrl: mcpUrl,
           headers: {
             Authorization: `Bearer ${displayToken}`,
@@ -140,13 +140,13 @@ export function McpModal({
   );
 
   const chatgptInstructions = `1. No ChatGPT, acesse Plugins → Adicionar → "Adicionar servidor MCP personalizado".
-2. Nome: FocusGTD
+2. Nome: Foco
 3. URL do servidor:
    ${mcpUrl}
-4. Autenticação: deixe selecionado "OAuth" (o FocusGTD suporta descoberta automática OAuth 2.1 + PKCE!).
-5. Marque "Entendo e quero continuar" → "Criar como plugin" e clique em "Autorizar acesso" na tela do FocusGTD.
+4. Autenticação: deixe selecionado "OAuth" (o Foco suporta descoberta automática OAuth 2.1 + PKCE!).
+5. Marque "Entendo e quero continuar" → "Criar como plugin" e clique em "Autorizar acesso" na tela do Foco.
 6. Prompt pronto para capturar seus e-mails direto na Inbox:
-   "Leia meus e-mails não lidos no Gmail/Outlook, identifique pendências e use a ferramenta capturar_item do FocusGTD para salvar cada uma na minha Inbox."`;
+   "Leia meus e-mails não lidos no Gmail/Outlook, identifique pendências e use a ferramenta capturar_item do Foco para salvar cada uma na minha Inbox."`;
 
   const copilotInstructions = `1. No Microsoft Copilot Studio / Copilot Web, vá em Ações (Tools) → Adicionar conector MCP (Streamable HTTP).
 2. URL do servidor MCP:

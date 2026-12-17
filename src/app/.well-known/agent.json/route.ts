@@ -6,7 +6,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json(
     {
-      name: "FocusGTD",
+      name: "Foco",
       description:
         "Agente e sistema GTD customizável para captura, esclarecimento, organização por @contextos e revisão semanal.",
       url: origin,

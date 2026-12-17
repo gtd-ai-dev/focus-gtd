@@ -63,7 +63,7 @@ export default async function OAuthConsentPage({
           </div>
           <div>
             <h1 className="text-lg font-bold text-slate-900">
-              Autorizar acesso ao FocusGTD
+              Autorizar acesso ao Foco
             </h1>
             <p className="text-xs text-slate-500">
               Logado como <strong>{user.email}</strong>

@@ -1,4 +1,4 @@
--- FocusGTD v5: sub-listas (estilo Microsoft To Do) dentro dos grupos GTD.
+-- Foco v5: sub-listas (estilo Microsoft To Do) dentro dos grupos GTD.
 -- Rode no Supabase SQL Editor. Idempotente: pode rodar mais de uma vez.
 --
 -- O que faz:

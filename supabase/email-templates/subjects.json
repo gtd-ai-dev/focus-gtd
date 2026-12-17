@@ -1,10 +1,10 @@
 {
-  "confirm-signup": "Confirme seu e-mail no FocusGTD",
-  "reset-password": "Redefinir sua senha do FocusGTD",
-  "magic-link": "Seu link de acesso ao FocusGTD",
-  "change-email": "Confirme a alteração de e-mail no FocusGTD",
-  "invite": "Você foi convidado(a) para o FocusGTD",
-  "reauthentication": "Seu código de confirmação do FocusGTD",
-  "password-changed": "Sua senha do FocusGTD foi alterada",
-  "email-changed": "O e-mail da sua conta FocusGTD foi alterado"
+  "confirm-signup": "Confirme seu e-mail no Foco",
+  "reset-password": "Redefinir sua senha do Foco",
+  "magic-link": "Seu link de acesso ao Foco",
+  "change-email": "Confirme a alteração de e-mail no Foco",
+  "invite": "Você foi convidado(a) para o Foco",
+  "reauthentication": "Seu código de confirmação do Foco",
+  "password-changed": "Sua senha do Foco foi alterada",
+  "email-changed": "O e-mail da sua conta Foco foi alterado"
 }

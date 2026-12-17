@@ -2,10 +2,10 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "FocusGTD — Produtividade GTD com IA & MCP",
-    short_name: "FocusGTD",
+    name: "Foco — Produtividade com IA & MCP",
+    short_name: "Foco",
     description:
-      "Sistema GTD customizável estilo Microsoft To Do com servidor MCP integrado.",
+      "Gerenciador de tarefas inspirado no método Getting Things Done, com servidor MCP integrado.",
     start_url: "/",
     display: "standalone",
     background_color: "#f5f6f8",

@@ -571,7 +571,7 @@ export function GtdWorkspace({
       const { outcome } = await installPrompt.userChoice;
       if (outcome === "accepted") {
         setInstallPrompt(null);
-        showToast("FocusGTD instalado no seu dispositivo!");
+        showToast("Foco instalado no seu dispositivo!");
       }
       return;
     }
@@ -1477,7 +1477,7 @@ export function GtdWorkspace({
         >
           <div className="font-bold text-slate-900 text-base flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-[#2564cf]" />
-            <span className="truncate max-w-[170px]">{userName || "FocusGTD"}</span>
+            <span className="truncate max-w-[170px]">{userName || "Foco"}</span>
           </div>
           <div className="text-[11px] text-slate-400 truncate max-w-[180px]">
             {userEmail}

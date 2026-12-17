@@ -118,7 +118,7 @@ function LoginForm() {
             <CheckCircle2 className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">FocusGTD</h1>
+            <h1 className="text-xl font-bold text-slate-900">Foco</h1>
             <p className="text-xs text-slate-500">
               Sistema GTD customizável + MCP para IAs
             </p>
@@ -259,8 +259,8 @@ function LoginForm() {
             {loading
               ? "Processando..."
               : mode === "login"
-              ? "Entrar no FocusGTD"
-              : "Criar minha conta GTD"}
+              ? "Entrar no Foco"
+              : "Criar minha conta"}
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
@@ -283,6 +283,13 @@ function LoginForm() {
           Você pode pedir a exclusão da sua conta e dos seus dados a qualquer
           momento ao desenvolvedor.
         </div>
+
+        <p className="mt-4 text-[10px] leading-relaxed text-slate-400">
+          Projeto independente e sem fins lucrativos, inspirado no método
+          Getting Things Done. Sem afiliação com a David Allen Company,
+          Microsoft ou Meta. Todas as marcas pertencem aos seus respectivos
+          donos.
+        </p>
 
         <AuthorCredit className="mt-5" />
       </div>
