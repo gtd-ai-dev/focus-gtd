@@ -27,7 +27,7 @@ export const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || 
 
 /**
  * Cloudflare Turnstile as a hook + box. `token` is null until solved.
- * Always verify the token server-side with `verifyTurnstile` before trusting it.
+ * Pass the token to Supabase as `captchaToken` (see `requireCaptchaToken`).
  */
 export function useTurnstile(onError?: (msg: string) => void) {
   const [token, setToken] = useState<string | null>(null);
@@ -88,19 +88,15 @@ export function useTurnstile(onError?: (msg: string) => void) {
   return { token, reset, box, enabled: Boolean(TURNSTILE_SITE_KEY) };
 }
 
-/** Server-side check through /api/auth/verify-turnstile. Throws a user-facing message on failure. */
-export async function verifyTurnstile(token: string | null): Promise<void> {
-  if (!TURNSTILE_SITE_KEY) return;
+/**
+ * The token is validated by Supabase Auth itself (Authentication > Attack Protection > CAPTCHA),
+ * so it must be passed as `captchaToken` to signIn/signUp/resetPasswordForEmail.
+ * Tokens are single-use: never send the same token to another endpoint first.
+ */
+export function requireCaptchaToken(token: string | null): string | undefined {
+  if (!TURNSTILE_SITE_KEY) return undefined;
   if (!token) {
     throw new Error("Complete a verificação de segurança (Cloudflare Turnstile).");
   }
-  const res = await fetch("/api/auth/verify-turnstile", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token }),
-  });
-  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error || "Verificação anti-bot falhou. Tente novamente.");
-  }
+  return token;
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useRef, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type {
@@ -52,6 +53,7 @@ import {
 
 interface GtdWorkspaceProps {
   userEmail: string;
+  userName?: string;
   userId: string;
   initialLists: GtdList[];
   initialContexts: GtdContext[];
@@ -133,6 +135,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function GtdWorkspace({
   userEmail,
+  userName,
   userId,
   initialLists,
   initialContexts,
@@ -989,15 +992,20 @@ export function GtdWorkspace({
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90 w-72">
       {/* Brand + User */}
       <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-        <div>
+        <Link
+          href="/perfil"
+          title="Meu perfil"
+          aria-label="Abrir meu perfil"
+          className="min-w-0 rounded-lg -m-1 p-1 hover:bg-slate-50 transition"
+        >
           <div className="font-bold text-slate-900 text-base flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-[#2564cf]" />
-            FocusGTD
+            <span className="truncate max-w-[170px]">{userName || "FocusGTD"}</span>
           </div>
           <div className="text-[11px] text-slate-400 truncate max-w-[180px]">
             {userEmail}
           </div>
-        </div>
+        </Link>
         <button
           onClick={handleSignOut}
           aria-label="Sair"

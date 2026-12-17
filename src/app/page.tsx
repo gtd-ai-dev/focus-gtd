@@ -21,7 +21,7 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const [listsRes, contextsRes, itemsRes, prefsRes, tokensRes] =
+  const [listsRes, contextsRes, itemsRes, prefsRes, tokensRes, profileRes] =
     await Promise.all([
       supabase
         .from("gtd_lists")
@@ -50,6 +50,11 @@ export default async function HomePage() {
         .select("id, name, token_prefix, last_used_at, created_at")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false }),
+      supabase
+        .from("profiles")
+        .select("full_name")
+        .eq("user_id", user.id)
+        .maybeSingle(),
     ]);
 
   const initialPreferences: UserGtdPreferences = (prefsRes.data as UserGtdPreferences) ?? {
@@ -62,6 +67,7 @@ export default async function HomePage() {
   return (
     <GtdWorkspace
       userEmail={user.email ?? ""}
+      userName={profileRes.data?.full_name || undefined}
       userId={user.id}
       initialLists={(listsRes.data ?? []) as GtdList[]}
       initialContexts={(contextsRes.data ?? []) as GtdContext[]}
