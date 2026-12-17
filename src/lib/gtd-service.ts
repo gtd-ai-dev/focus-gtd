@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
-  GtdContext,
   GtdItem,
   GtdList,
   GtdStep,
@@ -9,18 +8,13 @@ import type {
 } from "./types";
 
 export async function getUserStructure(supabase: SupabaseClient, userId: string) {
-  const [listsRes, contextsRes, prefsRes] = await Promise.all([
+  const [listsRes, prefsRes] = await Promise.all([
     supabase
       .from("gtd_lists")
       .select("*")
       .eq("user_id", userId)
       .is("deleted_at", null)
       .order("position", { ascending: true }),
-    supabase
-      .from("gtd_contexts")
-      .select("*")
-      .eq("user_id", userId)
-      .order("name", { ascending: true }),
     supabase
       .from("user_gtd_preferences")
       .select("*")
@@ -29,11 +23,9 @@ export async function getUserStructure(supabase: SupabaseClient, userId: string)
   ]);
 
   if (listsRes.error) throw listsRes.error;
-  if (contextsRes.error) throw contextsRes.error;
 
   return {
     lists: (listsRes.data ?? []) as GtdList[],
-    contexts: (contextsRes.data ?? []) as GtdContext[],
     preferences: (prefsRes.data ?? {
       user_id: userId,
       workflow_style: "balanced",
@@ -80,40 +72,59 @@ async function resolveListId(
   return match.id;
 }
 
-async function resolveContextId(
+/**
+ * "Contexto" agora é uma sub-lista de Próximas Ações. Resolve (ou cria) a
+ * sub-lista pelo nome (com ou sem @, sem diferenciar maiúsculas) ou id.
+ */
+async function resolveContextListId(
   supabase: SupabaseClient,
   userId: string,
-  contextNameOrId?: string | null
-): Promise<string | null> {
-  if (!contextNameOrId) return null;
-
-  const { data: contexts, error } = await supabase
-    .from("gtd_contexts")
-    .select("id, name")
-    .eq("user_id", userId);
-
+  contextNameOrId: string
+): Promise<string> {
+  const { data: lists, error } = await supabase
+    .from("gtd_lists")
+    .select("id, slug, name, parent_id, position")
+    .eq("user_id", userId)
+    .is("deleted_at", null);
   if (error) throw error;
-  const normalized = contextNameOrId.trim().toLowerCase();
-  const withAt = normalized.startsWith("@") ? normalized : `@${normalized}`;
 
-  const match = (contexts ?? []).find(
-    (c) =>
-      c.id === contextNameOrId ||
-      c.name.toLowerCase() === normalized ||
-      c.name.toLowerCase() === withAt
+  const next = (lists ?? []).find((l) => l.slug === "next-actions");
+  if (!next) throw new Error("Lista Próximas Ações não encontrada.");
+
+  const clean = contextNameOrId.trim().replace(/^@+/, "").toLowerCase();
+  const match = (lists ?? []).find(
+    (l) =>
+      l.parent_id === next.id &&
+      (l.id === contextNameOrId || l.name.trim().replace(/^@+/, "").toLowerCase() === clean)
   );
-
   if (match) return match.id;
 
-  // Auto-create custom context when requested by user/MCP
+  const display = clean.charAt(0).toUpperCase() + clean.slice(1);
+  const maxPos = Math.max(10, ...(lists ?? []).map((l) => l.position ?? 0));
   const { data: created, error: createErr } = await supabase
-    .from("gtd_contexts")
-    .insert({ user_id: userId, name: withAt, color: "#2564cf" })
+    .from("gtd_lists")
+    .insert({
+      user_id: userId,
+      slug: `sub-${clean.replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36).slice(-4)}`,
+      name: display || "Sem nome",
+      icon: "list",
+      color: "#0f7b0f",
+      position: maxPos + 1,
+      is_inbox: false,
+      is_system: false,
+      parent_id: next.id,
+    })
     .select("id")
     .single();
-
   if (createErr) throw createErr;
   return created.id;
+}
+
+async function nextActionsListId(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<string> {
+  return resolveListId(supabase, userId, "next-actions");
 }
 
 export async function captureItem(
@@ -132,15 +143,15 @@ export async function captureItem(
     source?: string;
   }
 ): Promise<GtdItem> {
-  const listId = await resolveListId(supabase, userId, input.listSlugOrId);
-  const contextId = await resolveContextId(supabase, userId, input.contextNameOrId);
+  const listId = input.contextNameOrId
+    ? await resolveContextListId(supabase, userId, input.contextNameOrId)
+    : await resolveListId(supabase, userId, input.listSlugOrId);
 
   const { data, error } = await supabase
     .from("gtd_items")
     .insert({
       user_id: userId,
       list_id: listId,
-      context_id: contextId,
       title: input.title.trim(),
       notes: input.notes?.trim() ?? "",
       due_date: input.dueDate ?? null,
@@ -180,8 +191,8 @@ export async function listItems(
   }
 
   if (filters.contextNameOrId) {
-    const contextId = await resolveContextId(supabase, userId, filters.contextNameOrId);
-    if (contextId) query = query.eq("context_id", contextId);
+    const listId = await resolveContextListId(supabase, userId, filters.contextNameOrId);
+    query = query.eq("list_id", listId);
   }
 
   if (filters.status) {
@@ -219,7 +230,9 @@ export async function clarifyAndOrganizeItem(
     updates.list_id = await resolveListId(supabase, userId, input.targetListSlugOrId);
   }
   if (input.contextNameOrId !== undefined) {
-    updates.context_id = await resolveContextId(supabase, userId, input.contextNameOrId);
+    updates.list_id = input.contextNameOrId
+      ? await resolveContextListId(supabase, userId, input.contextNameOrId)
+      : await nextActionsListId(supabase, userId);
   }
   if (input.title !== undefined) updates.title = input.title.trim();
   if (input.nextAction !== undefined) updates.next_action = input.nextAction.trim();
@@ -246,7 +259,7 @@ export async function clarifyAndOrganizeItem(
 }
 
 export async function getWeeklyReviewSummary(supabase: SupabaseClient, userId: string) {
-  const [{ lists, contexts, preferences }, items] = await Promise.all([
+  const [{ lists, preferences }, items] = await Promise.all([
     getUserStructure(supabase, userId),
     listItems(supabase, userId),
   ]);
@@ -279,6 +292,8 @@ export async function getWeeklyReviewSummary(supabase: SupabaseClient, userId: s
     list_counts: listCounts,
     inbox_items_to_clarify: inboxItems,
     overdue_items: overdueItems,
-    contexts_available: contexts.map((c) => c.name),
+    contexts_available: lists
+      .filter((l) => l.parent_id && lists.find((p) => p.id === l.parent_id)?.slug === "next-actions")
+      .map((l) => l.name),
   };
 }

@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import type {
-  GtdContext,
   GtdItem,
   GtdList,
   GtdStep,
@@ -14,6 +13,7 @@ import type {
   UserGtdPreferences,
 } from "@/lib/types";
 import { McpModal } from "./McpModal";
+import { AuthorCredit } from "./AuthorCredit";
 import { DiagnosticModal } from "./DiagnosticModal";
 import { PreferencesModal } from "./PreferencesModal";
 import {
@@ -34,7 +34,6 @@ import {
   LogOut,
   Trash2,
   Calendar,
-  Tag,
   UserCheck,
   FolderPlus,
   Bot,
@@ -49,6 +48,7 @@ import {
   AlertTriangle,
   CheckSquare,
   Download,
+  MoreHorizontal,
 } from "lucide-react";
 
 interface GtdWorkspaceProps {
@@ -56,7 +56,6 @@ interface GtdWorkspaceProps {
   userName?: string;
   userId: string;
   initialLists: GtdList[];
-  initialContexts: GtdContext[];
   initialItems: GtdItem[];
   initialPreferences: UserGtdPreferences;
   initialTokens: McpTokenInfo[];
@@ -75,6 +74,15 @@ interface ConfirmDialogState {
   confirmLabel: string;
   onConfirm: () => Promise<void>;
 }
+
+const SYSTEM_SLUGS = [
+  "inbox",
+  "next-actions",
+  "waiting-for",
+  "someday",
+  "projects",
+  "archive",
+];
 
 const LIST_TOOLTIPS: Record<string, string> = {
   inbox: "Caixa de entrada: capture tudo aqui e depois esclareça ou arraste",
@@ -138,7 +146,6 @@ export function GtdWorkspace({
   userName,
   userId,
   initialLists,
-  initialContexts,
   initialItems,
   initialPreferences,
   initialTokens,
@@ -150,7 +157,6 @@ export function GtdWorkspace({
   );
 
   const [lists, setLists] = useState<GtdList[]>(initialLists);
-  const [contexts, setContexts] = useState<GtdContext[]>(initialContexts);
   const [items, setItems] = useState<GtdItem[]>(
     initialItems.map((i) => ({ ...i, steps: Array.isArray(i.steps) ? i.steps : [] }))
   );
@@ -162,7 +168,8 @@ export function GtdWorkspace({
   const [activeListId, setActiveListId] = useState<string>(
     initialLists.find((l) => l.is_inbox)?.id ?? initialLists[0]?.id ?? ""
   );
-  const [activeContextId, setActiveContextId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const [completedOpen, setCompletedOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -185,8 +192,16 @@ export function GtdWorkspace({
   // Custom list / context creation
   const [newListName, setNewListName] = useState("");
   const [addingList, setAddingList] = useState(false);
-  const [newContextName, setNewContextName] = useState("");
-  const [addingContext, setAddingContext] = useState(false);
+  const [addingSubFor, setAddingSubFor] = useState<string | null>(null);
+  const [newSubName, setNewSubName] = useState("");
+  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [menuPos, setMenuPos] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+  }>({ left: 8, top: 8 });
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
 
   // Mobile drawer & detail drawer
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -201,11 +216,37 @@ export function GtdWorkspace({
   const [diagOpen, setDiagOpen] = useState(false);
   const [prefsOpen, setPrefsOpen] = useState(false);
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("gtd-sidebar-expanded-v2");
+      if (raw) setExpanded((prev) => ({ ...prev, ...JSON.parse(raw) }));
+    } catch {}
+  }, []);
+
+  function toggleExpanded(key: string, current: boolean) {
+    setExpanded((prev) => {
+      const next = { ...prev, [key]: !current };
+      try {
+        localStorage.setItem("gtd-sidebar-expanded-v2", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }
+
   const activeList = lists.find((l) => l.id === activeListId) ?? lists[0];
   const selectedItem = items.find((i) => i.id === selectedItemId) ?? null;
 
   const isActiveStatus = (s: ItemStatus) =>
     s !== "done" && s !== "canceled";
+
+  const sortLists = (a: GtdList, b: GtdList) =>
+    a.position - b.position || a.name.localeCompare(b.name);
+  const childrenOf = (id: string) =>
+    lists.filter((l) => l.parent_id === id).sort(sortLists);
+  const activeChildIds = useMemo(
+    () => lists.filter((l) => l.parent_id === activeListId).map((l) => l.id),
+    [lists, activeListId]
+  );
 
   const scopedItems = useMemo(() => {
     return items.filter((item) => {
@@ -213,9 +254,11 @@ export function GtdWorkspace({
         if (!item.is_my_day) return false;
       } else if (smartView === "important") {
         if (!item.is_important) return false;
-      } else if (activeContextId) {
-        if (item.context_id !== activeContextId) return false;
-      } else if (activeListId && item.list_id !== activeListId) {
+      } else if (
+        activeListId &&
+        item.list_id !== activeListId &&
+        !activeChildIds.includes(item.list_id)
+      ) {
         return false;
       }
 
@@ -230,7 +273,7 @@ export function GtdWorkspace({
 
       return true;
     });
-  }, [items, smartView, activeListId, activeContextId, searchQuery]);
+  }, [items, smartView, activeListId, activeChildIds, searchQuery]);
 
   const activeItems = useMemo(
     () => scopedItems.filter((i) => isActiveStatus(i.status)),
@@ -240,6 +283,26 @@ export function GtdWorkspace({
     () => scopedItems.filter((i) => !isActiveStatus(i.status)),
     [scopedItems]
   );
+
+  const groupBySublist = !smartView && activeChildIds.length > 0;
+
+  const sublistGroups = useMemo(() => {
+    if (!groupBySublist) return [];
+    const groups = lists
+      .filter((l) => l.parent_id === activeListId)
+      .sort((x, y) => x.position - y.position || x.name.localeCompare(y.name))
+      .map((l) => ({
+        key: l.id,
+        name: l.name,
+        items: activeItems.filter((i) => i.list_id === l.id),
+      }));
+    groups.push({
+      key: "direct",
+      name: "Sem sub-lista",
+      items: activeItems.filter((i) => i.list_id === activeListId),
+    });
+    return groups.filter((g) => g.items.length > 0);
+  }, [groupBySublist, lists, activeListId, activeItems]);
 
   const myDayCount = useMemo(
     () => items.filter((i) => i.is_my_day && isActiveStatus(i.status)).length,
@@ -281,14 +344,13 @@ export function GtdWorkspace({
     try {
       const inboxId = lists.find((l) => l.is_inbox)?.id ?? activeList.id;
       const targetListId =
-        smartView || activeContextId ? inboxId : activeList.id;
+        smartView ? inboxId : activeList.id;
 
       const { data, error } = await supabase
         .from("gtd_items")
         .insert({
           user_id: userId,
           list_id: targetListId,
-          context_id: activeContextId,
           title,
           is_my_day: smartView === "my_day",
           is_important: smartView === "important",
@@ -578,10 +640,10 @@ export function GtdWorkspace({
     if (list.slug === "projects") {
       patch.is_project = true;
       suffix = " (Projeto)";
-    } else if (list.slug === "archive") {
+    } else if (groupSlugOf(list) === "archive") {
       patch.status = "done";
       suffix = " (Concluído)";
-    } else if (list.slug === "waiting-for" && targetIds.length === 1) {
+    } else if (groupSlugOf(list) === "waiting-for" && targetIds.length === 1) {
       const single = items.find((i) => i.id === targetIds[0]);
       if (single && !single.waiting_for) setSelectedItemId(single.id);
     }
@@ -626,27 +688,13 @@ export function GtdWorkspace({
     }
   }
 
-  async function handleDropOnContext(ctx: GtdContext) {
-    const targetIds = getDragTargetIds();
-    setDraggingItemId(null);
-    setDragOverTarget(null);
-    if (targetIds.length === 0) return;
-
-    const undoFn = await bulkUpdateItems(targetIds, () => ({
-      context_id: ctx.id,
-    }));
-    setSelectedIds([]);
-    showToast(
-      targetIds.length === 1
-        ? `Contexto atualizado para ${ctx.name}`
-        : `Contexto ${ctx.name} aplicado a ${targetIds.length} itens`,
-      undoFn
-    );
+  function groupSlugOf(list: GtdList): string {
+    if (!list.parent_id) return list.slug;
+    return lists.find((l) => l.id === list.parent_id)?.slug ?? list.slug;
   }
 
-  async function handleCreateList(e: React.FormEvent) {
-    e.preventDefault();
-    const name = newListName.trim();
+  async function createList(rawName: string, parentId: string | null) {
+    const name = rawName.trim();
     if (!name) return;
 
     const slug = `${name
@@ -655,6 +703,7 @@ export function GtdWorkspace({
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)/g, "")}-${Date.now().toString(36).slice(-4)}`;
+    const parent = parentId ? lists.find((l) => l.id === parentId) : null;
 
     const { data, error } = await supabase
       .from("gtd_lists")
@@ -663,76 +712,172 @@ export function GtdWorkspace({
         slug,
         name,
         icon: "list",
-        color: "#2564cf",
-        position: lists.length + 1,
+        color: parent?.color ?? "#2564cf",
+        position: Math.max(10, ...lists.map((l) => l.position)) + 1,
         is_inbox: false,
         is_system: false,
+        parent_id: parentId,
       })
       .select("*")
       .single();
 
-    if (!error && data) {
-      setLists((prev) => [...prev, data as GtdList]);
-      setNewListName("");
-      setAddingList(false);
-      setSmartView(null);
-      setActiveContextId(null);
-      setActiveListId(data.id);
+    if (error || !data) {
+      console.error("[gtd] createList falhou:", error?.code, error?.message);
+      showToast(
+        parentId
+          ? "Não foi possível criar a sub-lista. A migração v5 já foi aplicada?"
+          : "Não foi possível criar a lista."
+      );
+      return;
+    }
+    setLists((prev) => [...prev, data as GtdList]);
+    if (parentId) setExpanded((prev) => ({ ...prev, [parentId]: true }));
+    setSmartView(null);
+    setActiveListId(data.id);
+  }
+
+  async function handleCreateList(e: React.FormEvent) {
+    e.preventDefault();
+    await createList(newListName, null);
+    setNewListName("");
+    setAddingList(false);
+  }
+
+  async function handleCreateSublist(e: React.FormEvent) {
+    e.preventDefault();
+    if (!addingSubFor) return;
+    await createList(newSubName, addingSubFor);
+    setNewSubName("");
+    setAddingSubFor(null);
+  }
+
+  async function handleRenameList(list: GtdList) {
+    const name = renameValue.trim();
+    setRenamingId(null);
+    if (!name || name === list.name) return;
+    const { error } = await supabase
+      .from("gtd_lists")
+      .update({ name })
+      .eq("id", list.id);
+    if (!error) {
+      setLists((prev) => prev.map((l) => (l.id === list.id ? { ...l, name } : l)));
+    } else {
+      showToast("Não foi possível renomear.");
     }
   }
 
+  async function handleMoveList(list: GtdList, newParentId: string | null) {
+    setMenuFor(null);
+    if (newParentId === list.parent_id) return;
+    const position = Math.max(10, ...lists.map((l) => l.position)) + 1;
+    const prevParent = list.parent_id;
+    const prevPosition = list.position;
+    const { error } = await supabase
+      .from("gtd_lists")
+      .update({ parent_id: newParentId, position })
+      .eq("id", list.id);
+    if (error) {
+      showToast("Não foi possível mover.");
+      return;
+    }
+    setLists((prev) =>
+      prev.map((l) =>
+        l.id === list.id ? { ...l, parent_id: newParentId, position } : l
+      )
+    );
+    if (newParentId) setExpanded((prev) => ({ ...prev, [newParentId]: true }));
+    const target = newParentId
+      ? lists.find((l) => l.id === newParentId)?.name ?? "grupo"
+      : "listas principais";
+    showToast(`"${list.name}" movida para ${target}`, async () => {
+      await supabase
+        .from("gtd_lists")
+        .update({ parent_id: prevParent, position: prevPosition })
+        .eq("id", list.id);
+      setLists((prev) =>
+        prev.map((l) =>
+          l.id === list.id
+            ? { ...l, parent_id: prevParent, position: prevPosition }
+            : l
+        )
+      );
+    });
+  }
+
+  async function handleReorderList(list: GtdList, dir: -1 | 1) {
+    setMenuFor(null);
+    const siblings = lists
+      .filter((l) => l.parent_id === list.parent_id && !SYSTEM_SLUGS.includes(l.slug))
+      .sort(sortLists);
+    const idx = siblings.findIndex((l) => l.id === list.id);
+    const other = siblings[idx + dir];
+    if (!other) return;
+    const a = list.position === other.position ? list.position + dir : list.position;
+    const b = other.position;
+    await Promise.all([
+      supabase.from("gtd_lists").update({ position: b }).eq("id", list.id),
+      supabase.from("gtd_lists").update({ position: a }).eq("id", other.id),
+    ]);
+    setLists((prev) =>
+      prev.map((l) =>
+        l.id === list.id ? { ...l, position: b } : l.id === other.id ? { ...l, position: a } : l
+      )
+    );
+  }
+
   function handleDeleteList(list: GtdList) {
-    if (list.is_inbox) return;
+    setMenuFor(null);
+    if (list.is_inbox || SYSTEM_SLUGS.includes(list.slug)) return;
+    const kids = lists.filter((l) => l.parent_id === list.id);
+    const affected = [list, ...kids];
+    const affectedIds = affected.map((l) => l.id);
+    const inboxId = lists.find((l) => l.is_inbox)?.id;
+    const destId = list.parent_id ?? inboxId;
+    const destName = lists.find((l) => l.id === destId)?.name ?? "Inbox";
+    const moveIds = items.filter((i) => affectedIds.includes(i.list_id)).map((i) => i.id);
+
     setConfirmDialog({
-      title: `Excluir a lista "${list.name}"?`,
+      title: `Excluir "${list.name}"?`,
       description:
-        "A lista será removida (soft delete) e você poderá desfazer logo em seguida.",
-      confirmLabel: "Excluir lista",
+        (kids.length > 0
+          ? `As ${kids.length} sub-listas também serão excluídas. `
+          : "") +
+        (moveIds.length > 0
+          ? `Os ${moveIds.length} itens serão movidos para "${destName}". `
+          : "") +
+        "Você poderá desfazer logo em seguida.",
+      confirmLabel: "Excluir",
       onConfirm: async () => {
+        if (!destId) return;
+        const undoItems =
+          moveIds.length > 0
+            ? await bulkUpdateItems(moveIds, () => ({ list_id: destId }))
+            : undefined;
         const now = new Date().toISOString();
         const { error } = await supabase
           .from("gtd_lists")
           .update({ deleted_at: now })
-          .eq("id", list.id);
-        if (!error) {
-          const remaining = lists.filter((l) => l.id !== list.id);
-          setLists(remaining);
-          if (activeListId === list.id) {
-            setActiveListId(remaining[0]?.id ?? "");
-          }
-          showToast(`Lista "${list.name}" excluída`, async () => {
-            await supabase
-              .from("gtd_lists")
-              .update({ deleted_at: null })
-              .eq("id", list.id);
-            setLists((prev) =>
-              [...prev, { ...list, deleted_at: null }].sort(
-                (a, b) => a.position - b.position
-              )
-            );
-          });
+          .in("id", affectedIds);
+        if (error) {
+          await undoItems?.();
+          showToast("Não foi possível excluir.");
+          return;
         }
+        setLists((prev) => prev.filter((l) => !affectedIds.includes(l.id)));
+        if (affectedIds.includes(activeListId)) setActiveListId(destId);
+        showToast(`"${list.name}" excluída`, async () => {
+          await supabase
+            .from("gtd_lists")
+            .update({ deleted_at: null })
+            .in("id", affectedIds);
+          setLists((prev) => [
+            ...prev,
+            ...affected.map((l) => ({ ...l, deleted_at: null })),
+          ]);
+          await undoItems?.();
+        });
       },
     });
-  }
-
-  async function handleCreateContext(e: React.FormEvent) {
-    e.preventDefault();
-    const raw = newContextName.trim();
-    if (!raw) return;
-    const name = raw.startsWith("@") ? raw.toLowerCase() : `@${raw.toLowerCase()}`;
-
-    const { data, error } = await supabase
-      .from("gtd_contexts")
-      .insert({ user_id: userId, name, color: "#038387" })
-      .select("*")
-      .single();
-
-    if (!error && data) {
-      setContexts((prev) => [...prev, data as GtdContext]);
-      setNewContextName("");
-      setAddingContext(false);
-    }
   }
 
   async function handleSavePreferences(next: UserGtdPreferences) {
@@ -756,8 +901,6 @@ export function GtdWorkspace({
       ? "Meu Dia"
       : smartView === "important"
       ? "Importante"
-      : activeContextId
-      ? contexts.find((c) => c.id === activeContextId)?.name ?? "Contexto"
       : activeList?.name ?? "Inbox";
 
   const headerColor =
@@ -765,8 +908,6 @@ export function GtdWorkspace({
       ? "#038387"
       : smartView === "important"
       ? "#c50f1f"
-      : activeContextId
-      ? "#038387"
       : activeList?.color ?? "#2564cf";
 
   const todayFormatted = new Date().toLocaleDateString("pt-BR", {
@@ -805,7 +946,11 @@ export function GtdWorkspace({
   }
 
   function renderItemCard(item: GtdItem) {
-    const ctx = contexts.find((c) => c.id === item.context_id);
+    const itemList = lists.find((l) => l.id === item.list_id);
+    const ctx =
+      itemList && itemList.parent_id && itemList.id !== activeListId
+        ? itemList
+        : undefined;
     const isDone = item.status === "done";
     const isCanceled = item.status === "canceled";
     const isSelected = selectedItemId === item.id;
@@ -988,6 +1133,338 @@ export function GtdWorkspace({
     );
   }
 
+  const systemLists = SYSTEM_SLUGS.map((slug) =>
+    lists.find((l) => l.slug === slug && !l.parent_id)
+  ).filter((l): l is GtdList => !!l);
+  const customLists = lists
+    .filter((l) => !l.parent_id && !SYSTEM_SLUGS.includes(l.slug))
+    .sort(sortLists);
+  const topLevelOrdered = [...systemLists, ...customLists];
+
+  function selectList(list: GtdList) {
+    setSmartView(null);
+    setActiveListId(list.id);
+    setMobileMenuOpen(false);
+  }
+
+  const countBadge = (n: number) =>
+    n > 0 ? (
+      <span className="text-xs px-1.5 py-0.5 rounded-full bg-slate-200/70 text-slate-600 font-medium">
+        {n}
+      </span>
+    ) : null;
+
+  /** <option>/<optgroup> de destino em dois níveis: grupo › sub-lista. */
+  function renderDestinationOptions() {
+    return topLevelOrdered.map((g) => {
+      const kids = childrenOf(g.id);
+      if (kids.length === 0) {
+        return (
+          <option key={g.id} value={g.id}>
+            {g.name}
+          </option>
+        );
+      }
+      return (
+        <optgroup key={g.id} label={g.name}>
+          <option value={g.id}>{g.name} (direto)</option>
+          {kids.map((k) => (
+            <option key={k.id} value={k.id}>
+              {g.name} › {k.name}
+            </option>
+          ))}
+        </optgroup>
+      );
+    });
+  }
+
+  function renderListMenu(list: GtdList) {
+    const isSystem = SYSTEM_SLUGS.includes(list.slug);
+    const hasKids = lists.some((l) => l.parent_id === list.id);
+    const moveTargets = topLevelOrdered.filter(
+      (g) =>
+        !g.is_inbox &&
+        g.id !== list.id &&
+        g.id !== list.parent_id &&
+        !hasKids
+    );
+    const item =
+      "w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-100 cursor-pointer";
+    return (
+      <>
+        <button
+          type="button"
+          aria-label="Fechar menu"
+          className="fixed inset-0 z-40 cursor-default"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuFor(null);
+          }}
+        />
+        <div
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            left: menuPos.left,
+            top: menuPos.top,
+            bottom: menuPos.bottom,
+            maxHeight: "min(70vh, 420px)",
+          }}
+          className="fixed z-50 w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            onClick={() => {
+              setMenuFor(null);
+              setRenamingId(list.id);
+              setRenameValue(list.name);
+            }}
+          >
+            Renomear
+          </button>
+          {!list.parent_id && !list.is_inbox && (
+            <button
+              type="button"
+              role="menuitem"
+              className={item}
+              onClick={() => {
+                setMenuFor(null);
+                setExpanded((prev) => ({ ...prev, [list.id]: true }));
+                setAddingSubFor(list.id);
+                setNewSubName("");
+              }}
+            >
+              Nova sub-lista
+            </button>
+          )}
+          {!isSystem && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className={item}
+                onClick={() => handleReorderList(list, -1)}
+              >
+                Subir
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={item}
+                onClick={() => handleReorderList(list, 1)}
+              >
+                Descer
+              </button>
+              {moveTargets.length > 0 && (
+                <div className="border-t border-slate-100 mt-1 pt-1">
+                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Mover para
+                  </div>
+                  {moveTargets.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      role="menuitem"
+                      className={item}
+                      onClick={() => handleMoveList(list, g.id)}
+                    >
+                      {g.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {list.parent_id && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={item}
+                  onClick={() => handleMoveList(list, null)}
+                >
+                  Tornar lista principal
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="w-full text-left px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 border-t border-slate-100 mt-1 cursor-pointer"
+                onClick={() => handleDeleteList(list)}
+              >
+                Excluir
+              </button>
+            </>
+          )}
+        </div>
+      </>
+    );
+  }
+
+  function renderListRow(list: GtdList, depth = 0) {
+    const kids = depth === 0 ? childrenOf(list.id) : [];
+    const canHaveKids = depth === 0 && !list.is_inbox;
+    const isOpen =
+      expanded[list.id] ??
+      (list.slug === "next-actions" || list.slug === "projects");
+    const count = items.filter(
+      (i) =>
+        isActiveStatus(i.status) &&
+        (i.list_id === list.id || kids.some((k) => k.id === i.list_id))
+    ).length;
+    const isActive = !smartView && activeListId === list.id;
+    const renaming = renamingId === list.id;
+
+    return (
+      <div key={list.id}>
+        <div
+          className="relative"
+          title={
+            LIST_TOOLTIPS[list.slug] ||
+            `${list.name} — arraste tarefas para mover para cá`
+          }
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOverTarget(`list:${list.id}`);
+          }}
+          onDragLeave={() => setDragOverTarget(null)}
+          onDrop={(e) => {
+            e.preventDefault();
+            handleDropOnList(list);
+          }}
+        >
+          <div
+            onClick={() => {
+              if (renaming) return;
+              selectList(list);
+              if (canHaveKids && kids.length > 0 && !isOpen)
+                toggleExpanded(list.id, isOpen);
+            }}
+            className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
+              dragOverTarget === `list:${list.id}`
+                ? "ring-2 ring-[#2564cf] bg-[#eff4ff]"
+                : isActive
+                ? "bg-[#eff4ff] text-[#1d52ad] font-medium"
+                : "text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              {depth === 0 && <ListIcon icon={list.icon} color={list.color} />}
+              {renaming ? (
+                <form
+                  className="flex-1 min-w-0"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleRenameList(list);
+                  }}
+                >
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onBlur={() => handleRenameList(list)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setRenamingId(null);
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                    aria-label={`Novo nome para ${list.name}`}
+                    className="w-full px-1.5 py-0.5 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
+                  />
+                </form>
+              ) : (
+                <span className="truncate">{list.name}</span>
+              )}
+            </div>
+            {!renaming && (
+              <div className="flex items-center gap-0.5">
+                {countBadge(count)}
+                <button
+                  type="button"
+                  aria-label={`Opções de ${list.name}`}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const left = Math.max(8, Math.min(r.right - 224, window.innerWidth - 232));
+                    const flip = r.bottom + 300 > window.innerHeight;
+                    setMenuPos(
+                      flip
+                        ? { left, bottom: window.innerHeight - r.top + 4 }
+                        : { left, top: r.bottom + 4 }
+                    );
+                    setMenuFor(menuFor === list.id ? null : list.id);
+                  }}
+                  className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" />
+                </button>
+                {canHaveKids && (
+                  <button
+                    type="button"
+                    aria-label={
+                      isOpen ? `Recolher ${list.name}` : `Expandir ${list.name}`
+                    }
+                    aria-expanded={isOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleExpanded(list.id, isOpen);
+                    }}
+                    className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                  >
+                    {isOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {menuFor === list.id && renderListMenu(list)}
+        </div>
+
+        {canHaveKids && isOpen && (
+          <div className="ml-5 pl-2 border-l border-slate-200 mt-0.5 space-y-0.5">
+            {kids.map((k) => renderListRow(k, 1))}
+            {addingSubFor === list.id ? (
+              <form onSubmit={handleCreateSublist} className="flex gap-1.5 px-1 py-1">
+                <input
+                  autoFocus
+                  value={newSubName}
+                  onChange={(e) => setNewSubName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setAddingSubFor(null);
+                  }}
+                  placeholder={`Sub-lista em ${list.name}...`}
+                  aria-label={`Nome da nova sub-lista em ${list.name}`}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#2564cf]/30"
+                />
+                <button
+                  type="submit"
+                  className="px-2.5 py-1.5 bg-[#2564cf] text-white text-xs rounded-lg"
+                >
+                  Criar
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setAddingSubFor(list.id);
+                  setNewSubName("");
+                }}
+                className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nova sub-lista
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white border-r border-slate-200/90 w-72">
       {/* Brand + User */}
@@ -1034,8 +1511,7 @@ export function GtdWorkspace({
             }}
             onClick={() => {
               setSmartView("my_day");
-              setActiveContextId(null);
-              setMobileMenuOpen(false);
+                            setMobileMenuOpen(false);
             }}
             className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
               dragOverTarget === "smart:my_day"
@@ -1070,8 +1546,7 @@ export function GtdWorkspace({
             }}
             onClick={() => {
               setSmartView("important");
-              setActiveContextId(null);
-              setMobileMenuOpen(false);
+                            setMobileMenuOpen(false);
             }}
             className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
               dragOverTarget === "smart:important"
@@ -1094,9 +1569,20 @@ export function GtdWorkspace({
         </div>
 
         <div className="border-t border-slate-100 pt-3">
-          <div className="px-2 mb-1.5 flex items-center justify-between">
+          <div className="px-2 mb-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Minhas Listas GTD
+            </span>
+          </div>
+          <div className="space-y-0.5">
+            {systemLists.map((list) => renderListRow(list))}
+          </div>
+        </div>
+
+        <div>
+          <div className="px-2 mb-1.5 flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Minhas listas
             </span>
             <button
               type="button"
@@ -1108,74 +1594,9 @@ export function GtdWorkspace({
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
-
           <div className="space-y-0.5">
-            {lists.map((list) => {
-              const count = items.filter(
-                (i) => i.list_id === list.id && isActiveStatus(i.status)
-              ).length;
-              const isActive =
-                !smartView && !activeContextId && activeListId === list.id;
-              return (
-                <div
-                  key={list.id}
-                  title={
-                    LIST_TOOLTIPS[list.slug] ||
-                    `Lista ${list.name} — arraste tarefas para mover para cá`
-                  }
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragOverTarget(`list:${list.id}`);
-                  }}
-                  onDragLeave={() => setDragOverTarget(null)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    handleDropOnList(list);
-                  }}
-                  className={`group flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${
-                    dragOverTarget === `list:${list.id}`
-                      ? "ring-2 ring-[#2564cf] bg-[#eff4ff]"
-                      : isActive
-                      ? "bg-[#eff4ff] text-[#1d52ad] font-medium"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`}
-                  onClick={() => {
-                    setSmartView(null);
-                    setActiveContextId(null);
-                    setActiveListId(list.id);
-                    setMobileMenuOpen(false);
-                  }}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ListIcon icon={list.icon} color={list.color} />
-                    <span className="truncate">{list.name}</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {count > 0 && (
-                      <span className="text-xs px-1.5 py-0.5 rounded-full bg-slate-200/70 text-slate-600 font-medium">
-                        {count}
-                      </span>
-                    )}
-                    {!list.is_inbox && (
-                      <button
-                        type="button"
-                        aria-label={`Remover lista ${list.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteList(list);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1 text-slate-400 hover:text-red-600"
-                        title="Remover lista"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+            {customLists.map((list) => renderListRow(list))}
           </div>
-
           {addingList && (
             <form onSubmit={handleCreateList} className="mt-2 flex gap-1.5 px-1">
               <input
@@ -1191,79 +1612,6 @@ export function GtdWorkspace({
                 className="px-2.5 py-1.5 bg-[#2564cf] text-white text-xs rounded-lg"
               >
                 Criar
-              </button>
-            </form>
-          )}
-        </div>
-
-        {/* Contexts */}
-        <div>
-          <div className="px-2 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Contextos
-            </span>
-            <button
-              type="button"
-              aria-label="Novo contexto"
-              onClick={() => setAddingContext((v) => !v)}
-              className="p-1 rounded hover:bg-slate-100 text-slate-500"
-              title="Novo @contexto"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5 px-1">
-            {contexts.map((ctx) => {
-              const selected = !smartView && activeContextId === ctx.id;
-              return (
-                <button
-                  key={ctx.id}
-                  type="button"
-                  title={`Filtrar por ${ctx.name} ou arrastar uma tarefa para atribuir`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragOverTarget(`ctx:${ctx.id}`);
-                  }}
-                  onDragLeave={() => setDragOverTarget(null)}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    handleDropOnContext(ctx);
-                  }}
-                  onClick={() => {
-                    setSmartView(null);
-                    setActiveContextId(selected ? null : ctx.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium transition cursor-pointer ${
-                    dragOverTarget === `ctx:${ctx.id}`
-                      ? "ring-2 ring-[#038387] bg-teal-50 text-teal-800"
-                      : selected
-                      ? "bg-[#038387] text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                >
-                  {ctx.name}
-                </button>
-              );
-            })}
-          </div>
-
-          {addingContext && (
-            <form onSubmit={handleCreateContext} className="mt-2 flex gap-1.5 px-1">
-              <input
-                type="text"
-                autoFocus
-                value={newContextName}
-                onChange={(e) => setNewContextName(e.target.value)}
-                placeholder="@contexto..."
-                className="flex-1 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#038387]/30"
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1.5 bg-[#038387] text-white text-xs rounded-lg"
-              >
-                +
               </button>
             </form>
           )}
@@ -1306,6 +1654,7 @@ export function GtdWorkspace({
             Instalar App (Celular/PC)
           </button>
         )}
+        <AuthorCredit className="pt-2" />
       </div>
     </div>
   );
@@ -1466,7 +1815,7 @@ export function GtdWorkspace({
                     if (!list) return;
                     const patch: Partial<GtdItem> = { list_id: list.id };
                     if (list.slug === "projects") patch.is_project = true;
-                    if (list.slug === "archive") patch.status = "done";
+                    if (groupSlugOf(list) === "archive") patch.status = "done";
                     const undoFn = await bulkUpdateItems(
                       selectedIds,
                       () => patch
@@ -1482,39 +1831,7 @@ export function GtdWorkspace({
                   <option value="" disabled>
                     Mover para lista...
                   </option>
-                  {lists.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="Atribuir contexto aos selecionados"
-                  defaultValue=""
-                  onChange={async (e) => {
-                    const ctx = contexts.find((c) => c.id === e.target.value);
-                    e.target.value = "";
-                    if (!ctx) return;
-                    const undoFn = await bulkUpdateItems(selectedIds, () => ({
-                      context_id: ctx.id,
-                    }));
-                    showToast(
-                      `Contexto ${ctx.name} aplicado a ${selectedIds.length} itens`,
-                      undoFn
-                    );
-                    setSelectedIds([]);
-                  }}
-                  className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg"
-                >
-                  <option value="" disabled>
-                    @Contexto...
-                  </option>
-                  {contexts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
+                  {renderDestinationOptions()}
                 </select>
 
                 <button
@@ -1565,7 +1882,45 @@ export function GtdWorkspace({
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="space-y-1.5">{activeItems.map(renderItemCard)}</div>
+              {groupBySublist ? (
+                <div className="space-y-3">
+                  {sublistGroups.map((g) => {
+                    const collapsed = !!collapsedGroups[g.key];
+                    return (
+                      <div key={g.key}>
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed}
+                          onClick={() =>
+                            setCollapsedGroups((prev) => ({
+                              ...prev,
+                              [g.key]: !prev[g.key],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1.5 px-2 py-1 mb-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-200/60 transition cursor-pointer"
+                        >
+                          {collapsed ? (
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                          {g.name}
+                          <span className="text-slate-400 font-medium">
+                            {g.items.length}
+                          </span>
+                        </button>
+                        {!collapsed && (
+                          <div className="space-y-1.5">
+                            {g.items.map(renderItemCard)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-1.5">{activeItems.map(renderItemCard)}</div>
+              )}
               {activeItems.length > 0 && (
                 <p className="text-[11px] text-slate-400 hidden sm:block px-1">
                   Dica: clique para esclarecer, use{" "}
@@ -1795,49 +2150,20 @@ export function GtdWorkspace({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  Lista GTD
-                </label>
-                <select
-                  value={selectedItem.list_id}
-                  onChange={(e) =>
-                    updateItem(selectedItem.id, { list_id: e.target.value })
-                  }
-                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                >
-                  {lists.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
-                  <Tag className="w-3.5 h-3.5" />
-                  Contexto
-                </label>
-                <select
-                  value={selectedItem.context_id ?? ""}
-                  onChange={(e) =>
-                    updateItem(selectedItem.id, {
-                      context_id: e.target.value || null,
-                    })
-                  }
-                  className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                >
-                  <option value="">Sem contexto</option>
-                  {contexts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 mb-1 flex items-center gap-1">
+                <FolderPlus className="w-3.5 h-3.5" />
+                Destino (lista › sub-lista)
+              </label>
+              <select
+                value={selectedItem.list_id}
+                onChange={(e) =>
+                  updateItem(selectedItem.id, { list_id: e.target.value })
+                }
+                className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                {renderDestinationOptions()}
+              </select>
             </div>
 
             <div>
@@ -1968,6 +2294,9 @@ export function GtdWorkspace({
         listName={headerTitle}
         items={activeItems}
         workflowStyle={preferences.workflow_style}
+        hasSublist={(item) =>
+          !!lists.find((l) => l.id === item.list_id)?.parent_id
+        }
         onSelectItem={(item) => setSelectedItemId(item.id)}
       />
 

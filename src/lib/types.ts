@@ -17,6 +17,7 @@ export interface GtdList {
   position: number;
   is_inbox: boolean;
   is_system: boolean;
+  parent_id: string | null;
   deleted_at: string | null;
   created_at: string;
 }

@@ -44,7 +44,7 @@ function buildMcpServerForUser(userId: string) {
 
   server.tool(
     "obter_estrutura_gtd",
-    "Retorna as listas GTD customizadas do usuário, seus @contextos e suas regras pessoais de fluxo GTD.",
+    "Retorna as listas GTD customizadas do usuário, seus sub-listas (contextos) e suas regras pessoais de fluxo GTD.",
     {},
     async () => {
       const structure = await getUserStructure(admin, userId);
@@ -67,7 +67,7 @@ function buildMcpServerForUser(userId: string) {
       contextNameOrId: z
         .string()
         .optional()
-        .describe("Nome do @contexto (ex: @computador, @casa)"),
+        .describe("Nome da sub-lista de Próximas Ações (ex: Casa, Rua). Só use se o usuário disser onde a ação será feita; caso contrário deixe vazio e o item fica na Inbox"),
       dueDate: z
         .string()
         .optional()
@@ -100,7 +100,7 @@ function buildMcpServerForUser(userId: string) {
         .string()
         .optional()
         .describe("Slug ou nome da lista (ex: inbox, next-actions, projects)"),
-      contextNameOrId: z.string().optional().describe("Nome do @contexto"),
+      contextNameOrId: z.string().optional().describe("Nome da sub-lista de Próximas Ações (ex: Casa)"),
       status: z
         .enum(["pending", "in_progress", "paused", "done", "canceled"])
         .optional()
@@ -116,7 +116,7 @@ function buildMcpServerForUser(userId: string) {
 
   server.tool(
     "esclarecer_e_organizar",
-    "Esclarece e organiza um item existente: define Próxima Ação física/visível, move de lista, atribui @contexto, marca como Projeto ou Aguardando Resposta.",
+    "Esclarece e organiza um item existente: define Próxima Ação física/visível, move de lista, move para uma sub-lista (contexto), marca como Projeto ou Aguardando Resposta.",
     {
       itemId: z.string().uuid().describe("ID do item a ser atualizado"),
       targetListSlugOrId: z
@@ -132,7 +132,7 @@ function buildMcpServerForUser(userId: string) {
         .string()
         .nullable()
         .optional()
-        .describe("Nome do @contexto (ex: @telefone) ou null para limpar"),
+        .describe("Nome da sub-lista de Próximas Ações (ex: Telefone) ou null para voltar à lista Próximas Ações sem sub-lista"),
       isProject: z
         .boolean()
         .optional()
